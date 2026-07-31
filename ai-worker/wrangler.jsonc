@@ -1,0 +1,29 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "techinika-ai",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-01-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "routes": [
+    {
+      "pattern": "ai.api.techinika.com",
+      "zone_name": "techinika.com",
+      "custom_domain": true,
+      "enabled": true,
+      "previews_enabled": false
+    }
+  ],
+  "vars": {
+    "ALLOWED_ORIGINS": "https://techinika.com,https://admin.techinika.com,https://org.techinika.com,https://www.techinika.com,https://techinika.com,https://www.techinika.com,https://admin.techinika.com,https://org.techinika.com,https://ai.api.techinika.com"
+  },
+  "observability": {
+    "logs": {
+      "enabled": true
+    },
+    "traces": {
+      "enabled": true
+    }
+  },
+  "workers_dev": true,
+  "preview_urls": true
+}

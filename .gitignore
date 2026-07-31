@@ -1,0 +1,12 @@
+# dependencies
+node_modules/
+package-lock.json
+
+# env files (kept local; never commit real secrets)
+.env*
+!.env.example
+
+# cloudflare
+.wrangler/
+.dev.vars
+dist/

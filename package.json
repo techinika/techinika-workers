@@ -1,0 +1,20 @@
+{
+  "name": "techinika-workers",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Shared Cloudflare Workers for the Techinika platform (api, ai, comms, uploads).",
+  "scripts": {
+    "dev:api": "npm --prefix api-worker run dev",
+    "dev:ai": "npm --prefix ai-worker run dev",
+    "dev:comms": "npm --prefix comms-worker run dev",
+    "dev:consumer": "npm --prefix comms-consumer run dev",
+    "dev:uploads": "npm --prefix uploads-worker run dev",
+    "deploy:api": "npm --prefix api-worker run deploy",
+    "deploy:ai": "npm --prefix ai-worker run deploy",
+    "deploy:comms": "npm --prefix comms-worker run deploy",
+    "deploy:consumer": "npm --prefix comms-consumer run deploy",
+    "deploy:uploads": "npm --prefix uploads-worker run deploy",
+    "deploy:all": "npm run deploy:api && npm run deploy:ai && npm run deploy:comms && npm run deploy:consumer && npm run deploy:uploads",
+    "typecheck": "npm --prefix api-worker run typecheck && npm --prefix ai-worker run typecheck && npm --prefix comms-worker run typecheck && npm --prefix comms-consumer run typecheck && npm --prefix uploads-worker run typecheck"
+  }
+}

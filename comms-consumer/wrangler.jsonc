@@ -1,0 +1,28 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "techinika-comms-consumer",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-01-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "queues": {
+    "consumers": [
+      {
+        "queue": "techinika-emails",
+        "max_batch_size": 10,
+        "max_retries": 3,
+        "dead_letter_queue": "techinika-emails-dlq",
+        "retry_delay": 60
+      }
+    ]
+  },
+  "observability": {
+    "logs": {
+      "enabled": true
+    },
+    "traces": {
+      "enabled": true
+    }
+  },
+  "workers_dev": true,
+  "preview_urls": true
+}
