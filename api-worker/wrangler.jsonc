@@ -15,7 +15,7 @@
   ],
   "vars": {
     "API_CACHE_TTL": "60",
-    "ALLOWED_ORIGINS": "https://org.techinika.com,https://techinika.com,https://admin.techinika.com,https://www.techinika.com,https://org.techinika.com,https://techinika.com,https://admin.techinika.com,https://www.techinika.com,https://main.api.techinika.com"
+    "ALLOWED_ORIGINS": "https://org.techinika.com,https://techinika.com,https://admin.techinika.com,https://www.techinika.com,https://main.api.techinika.com"
   },
   "observability": {
     "logs": {

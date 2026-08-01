@@ -24,7 +24,7 @@
 		]
 	},
 	"vars": {
-		"ALLOWED_ORIGINS": "https://org.techinika.com,https://techinika.com,https://admin.techinika.com,https://www.techinika.com,https://org.techinika.com,https://techinika.com,https://admin.techinika.com,https://www.techinika.com,https://comms.api.techinika.com"
+		"ALLOWED_ORIGINS": "https://org.techinika.com,https://techinika.com,https://admin.techinika.com,https://www.techinika.com,https://comms.api.techinika.com"
 	},
 	"observability": {
 		"logs": {
