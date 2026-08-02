@@ -23,16 +23,25 @@ export async function handleSendEmail(request: Request, env: Env, origin: string
 
     const { toEmail, subject, message, applicantName, opportunityTitle } = body;
 
-    if (!toEmail || !subject || !message) {
+    if (!toEmail || !subject || (!message && !body.html)) {
       return jsonResp({ error: "Missing required fields" }, 400, origin);
     }
 
-    const { subject: finalSubject, html } = buildApplicantUpdateEmail({
-      subject,
-      message,
-      applicantName,
-      opportunityTitle,
-    });
+    // Callers that pass `html` (blog, pay app) send fully-formed emails and
+    // must not be wrapped in the applicant-update template. Callers that only
+    // pass `message` (org-cms) get the applicant-update framing.
+    let finalSubject = subject;
+    let html = body.html;
+    if (!html) {
+      const built = buildApplicantUpdateEmail({
+        subject,
+        message: message!,
+        applicantName,
+        opportunityTitle,
+      });
+      finalSubject = built.subject;
+      html = built.html;
+    }
 
     await env.EMAIL_QUEUE.send({
       kind: "single",
@@ -40,7 +49,7 @@ export async function handleSendEmail(request: Request, env: Env, origin: string
       from: body.from,
       replyTo: body.replyTo,
       subject: finalSubject,
-      html: body.html || html,
+      html,
       ...(body.attachments ? { attachments: body.attachments } : {}),
     });
 

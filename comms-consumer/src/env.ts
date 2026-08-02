@@ -31,13 +31,16 @@ export interface Env {
 }
 
 export function resolveProject(env: Env, project?: "cms" | "shared"): ProjectConfig | null {
+  // The CMS and blog share one Supabase project. CMS_SUPABASE_* exists for
+  // deployments that use a separate database; fall back to the shared config
+  // when they are not configured so campaigns still work out of the box.
   if (project === "cms") {
-    if (!env.CMS_SUPABASE_URL) return null;
-    return {
+    const cmsCfg = {
       supabaseUrl: env.CMS_SUPABASE_URL,
       supabaseAnonKey: env.CMS_SUPABASE_ANON_KEY,
       supabaseServiceKey: env.CMS_SUPABASE_SERVICE_KEY,
     };
+    if (cmsCfg.supabaseUrl && cmsCfg.supabaseServiceKey) return cmsCfg;
   }
   if (!env.SUPABASE_URL) return null;
   return {
