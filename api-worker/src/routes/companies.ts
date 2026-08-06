@@ -260,24 +260,28 @@ export async function routeCompanies(request: Request, env: Env, url: URL, origi
 
   // User companies
   if (path.match(/^\/api\/users\/[^/]+\/companies$/) && method === "GET") {
+    if (!(await verifyAuth(request, env))) return jsonResp({ error: "Unauthorized" }, 401, origin);
     const userId = path.split("/")[3];
     return handleGetUserCompanies(env, userId, origin);
   }
 
   // User pending requests
   if (path.match(/^\/api\/users\/[^/]+\/pending-requests$/) && method === "GET") {
+    if (!(await verifyAuth(request, env))) return jsonResp({ error: "Unauthorized" }, 401, origin);
     const userId = path.split("/")[3];
     return handleGetUserPendingRequests(env, userId, origin);
   }
 
   // User pending request by company
   if (path.match(/^\/api\/users\/[^/]+\/pending-request\/[^/]+$/) && method === "GET") {
+    if (!(await verifyAuth(request, env))) return jsonResp({ error: "Unauthorized" }, 401, origin);
     const parts = path.split("/");
     return handleGetUserPendingRequestByCompany(env, parts[3], parts[5], origin);
   }
 
   // User company by ID
   if (path.match(/^\/api\/users\/[^/]+\/company\/[^/]+$/) && method === "GET") {
+    if (!(await verifyAuth(request, env))) return jsonResp({ error: "Unauthorized" }, 401, origin);
     const parts = path.split("/");
     return handleGetUserCompanyById(env, parts[3], parts[5], origin);
   }
@@ -291,6 +295,7 @@ export async function routeCompanies(request: Request, env: Env, url: URL, origi
 
   // Company users
   if (path.match(/^\/api\/companies\/[^/]+\/users$/) && method === "GET") {
+    if (!(await verifyAuth(request, env))) return jsonResp({ error: "Unauthorized" }, 401, origin);
     const id = path.split("/")[3];
     return handleGetCompanyUsers(env, id, origin);
   }

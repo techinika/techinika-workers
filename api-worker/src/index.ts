@@ -19,7 +19,11 @@ async function serveCached(
   ctx: ExecutionContext,
   handler: () => Promise<Response>,
 ): Promise<Response> {
-  const cacheable = request.method === "GET" && !request.headers.has("Origin");
+  const hasCredentials =
+    request.headers.has("Origin") ||
+    request.headers.has("Cookie") ||
+    request.headers.has("Authorization");
+  const cacheable = request.method === "GET" && !hasCredentials;
 
   if (!cacheable) {
     return handler();

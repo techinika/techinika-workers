@@ -329,6 +329,7 @@ export async function routeEvents(request: Request, env: Env, url: URL, origin: 
 
   // Event registrations
   if (path.match(/^\/api\/events\/[^/]+\/registrations$/) && method === "GET") {
+    if (!(await verifyAuth(request, env))) return jsonResp({ error: "Unauthorized" }, 401, origin);
     const id = path.split("/")[3];
     return handleGetEventRegistrations(env, id, origin);
   }
@@ -376,11 +377,6 @@ export async function routeEvents(request: Request, env: Env, url: URL, origin: 
 
   // Speaker CRUD (list/create/update)
   if (path === "/api/speakers" && method === "GET") return handleGetAllSpeakers(env, origin);
-  if (path === "/api/speakers" && method === "POST") return handleCreateSpeaker(request, env, origin);
-  if (path.match(/^\/api\/speakers\/[^/]+$/) && method === "PATCH") {
-    const speakerId = path.split("/")[3];
-    return handleUpdateSpeaker(request, env, speakerId, origin);
-  }
 
   // Event partners
   if (path.match(/^\/api\/events\/[^/]+\/partners$/) && method === "GET") {
@@ -404,10 +400,12 @@ export async function routeEvents(request: Request, env: Env, url: URL, origin: 
 
   // Event invoices/financials
   if (path.match(/^\/api\/events\/[^/]+\/invoices$/) && method === "GET") {
+    if (!(await verifyAuth(request, env))) return jsonResp({ error: "Unauthorized" }, 401, origin);
     const id = path.split("/")[3];
     return handleGetEventInvoices(env, id, origin);
   }
   if (path.match(/^\/api\/events\/[^/]+\/financials$/) && method === "GET") {
+    if (!(await verifyAuth(request, env))) return jsonResp({ error: "Unauthorized" }, 401, origin);
     const id = path.split("/")[3];
     return handleGetEventFinancials(env, id, origin);
   }

@@ -77,7 +77,16 @@ Workers use `wrangler secret put` for secrets. Do not commit secret values to `w
 - `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_KEY`
 - `AUTH_URL` — org-cms origin used for session auth fallback
 - `API_CACHE_TTL` — cache duration (seconds) for shared GET responses (default `60`).
-  Caching applies only to requests with no `Origin` header (server-to-server shared reads).
+  Caching applies only to unauthenticated GET requests with no `Origin`, `Cookie`, or
+  `Authorization` headers — credentialed responses are never cached publicly.
+
+#### Authentication on read routes
+
+Reads that expose private data require a valid session before responding:
+
+- `api-worker` — `verifyAuth` on opportunity applications, with-stats, tiers, event
+  registrations/invoices/financials, and company membership/user lookups. `page`/`limit`
+  query params are clamped (`limit` capped at 100).
 
 ### App-side env (each Next.js app)
 
