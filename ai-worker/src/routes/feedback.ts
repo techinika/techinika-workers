@@ -53,7 +53,9 @@ ${EDITORIAL_GUIDELINES}
 Article Title: ${body.title}
 Article Content: ${body.content.substring(0, 8000)}
 
-Provide exactly 5 feedback points as a numbered list (1. to 5.). 
+Output ONLY the 5 feedback points as a numbered list (1. to 5.).
+Do NOT include any title, introductory sentence, or closing statement — only the 5 numbered points, nothing else.
+Each point must start with its number (e.g. "1. ").
 Each feedback should be 1-2 sentences, specific, actionable, and reference the guidelines above.
 Focus on: content quality, structure, accuracy, headers, sources, dates, readability, technology relevance.`;
 
@@ -63,23 +65,41 @@ Focus on: content quality, structure, accuracy, headers, sources, dates, readabi
       temperature: 0.4,
     });
 
-    const feedbackLines = text.split("\n").filter((line: string) => line.trim());
-    const feedbackPoints = feedbackLines
-      .filter((line: string) => {
-        const trimmed = line.trim();
-        return trimmed.match(/^\d+[.)]/) || trimmed.startsWith("-") || trimmed.length > 30;
-      })
-      .slice(0, 5)
-      .map((line: string) => {
-        let content = line.replace(/^[-.\d.]+\s*/, "").trim();
-        content = content.replace(/^[A-Z]:\s*/, "").trim();
-        return content;
-      })
-      .filter((c: string) => c.length > 10 && c.length < 500);
+    const feedbackPoints = extractFeedbackPoints(text);
 
     return jsonResp({ feedback: feedbackPoints }, 200, origin);
   } catch (error) {
     console.error("AI feedback error:", error);
     return jsonResp({ error: "Failed to generate feedback" }, 500, origin);
   }
+}
+
+function extractFeedbackPoints(text: string): string[] {
+  const points: string[] = [];
+
+  const pushPoint = (raw: string) => {
+    const content = raw
+      .replace(/^\s*\d+[.)]\s*/, "")
+      .replace(/^\s*[-•]\s*/, "")
+      .replace(/^[A-Za-z][):]\s*/, "")
+      .replace(/\*\*/g, "")
+      .trim();
+    if (content.length >= 10 && content.length < 500) {
+      points.push(content);
+    }
+  };
+
+  for (const line of text.split("\n")) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+
+    const segments = trimmed.match(/\d+[.)][\s\S]*?(?=\d+[.)]|$)/g);
+    if (segments && segments.length > 0) {
+      for (const segment of segments) pushPoint(segment);
+    } else if (/^\d+[.)]\s/.test(trimmed) || /^[-•]\s/.test(trimmed)) {
+      pushPoint(trimmed);
+    }
+  }
+
+  return points.slice(0, 5);
 }

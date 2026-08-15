@@ -17,6 +17,7 @@ export interface GeminiRequest {
   prompt: string;
   temperature?: number;
   grounding?: boolean;
+  json?: boolean;
 }
 
 interface GeminiResponse {
@@ -42,6 +43,10 @@ export async function geminiGenerate(env: Env, req: GeminiRequest): Promise<stri
   }
   if (req.grounding) {
     body.tools = [{ google_search: {} }];
+  }
+  if (req.json) {
+    (body.generationConfig as Record<string, unknown>).responseMimeType =
+      "application/json";
   }
 
   const res = await fetch(

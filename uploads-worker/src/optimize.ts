@@ -2,6 +2,11 @@ import { deflateSync, inflateSync } from "node:zlib";
 
 const PNG_SIG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
+// Synchronous zlib on large images can exceed the Workers CPU/memory budget
+// and get the request killed (Cloudflare returns a 503 HTML error page).
+// Skip optimization for files above this size.
+const MAX_OPTIMIZE_BYTES = 2 * 1024 * 1024;
+
 // Ancillary chunks we keep (color profile / gamma / physical size / transparency).
 // Everything else (tEXt, iTXt, zTXt, tIME, eXIf, ...) is stripped losslessly.
 const KEEP_CHUNKS = new Set(["IHDR", "PLTE", "tRNS", "IDAT", "IEND", "gAMA", "sRGB", "cHRM", "sBIT", "pHYs"]);
@@ -107,6 +112,9 @@ export async function optimizeLossless(file: Blob): Promise<OptimizeResult> {
     if (!isPng(input)) {
       return { blob: file, optimized: false };
     }
+    if (input.byteLength > MAX_OPTIMIZE_BYTES) {
+      return { blob: file, optimized: false };
+    }
 
     const parsed = parsePng(input);
     if (!parsed || parsed.animated) {
@@ -142,7 +150,7 @@ export async function optimizeLossless(file: Blob): Promise<OptimizeResult> {
       return { blob: file, optimized: false };
     }
 
-    const recompressed = deflateSync(raw, { level: 9 });
+    const recompressed = deflateSync(raw, { level: 6 });
     if (recompressed.byteLength >= idatBytes) {
       return { blob: file, optimized: false };
     }
