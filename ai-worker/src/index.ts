@@ -6,6 +6,7 @@ import { handleGenerate } from "./routes/generate";
 import { handleSummary } from "./routes/summary";
 import { handleFeedback } from "./routes/feedback";
 import { handleSEO } from "./routes/seo";
+import { handleRefine } from "./routes/refine";
 
 export default {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
@@ -31,6 +32,9 @@ export default {
       }
       if (url.pathname === "/api/ai/seo" && request.method === "POST") {
         return await handleSEO(request, env, origin);
+      }
+      if (url.pathname === "/api/ai/refine" && request.method === "POST") {
+        return await handleRefine(request, env, origin);
       }
 
       return jsonResp({ error: "Not found" }, 404, origin);

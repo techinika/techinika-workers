@@ -1,5 +1,6 @@
 import { Env, EmailMessage, resolveProject } from "./env";
 import { resendSend, resendBatch, ResendPayload } from "./resend";
+import { wrapInEmailTemplate } from "./template";
 
 const DEFAULT_FROM = "Techinika <no-reply@techinika.com>";
 import {
@@ -11,12 +12,17 @@ import {
   unsubscribeSubscriber,
 } from "./supabase";
 
+const DEFAULT_UNSUBSCRIBE_URL = "https://techinika.com/unsubscribe";
+
 function payload(env: Env, msg: EmailMessage, to: string): ResendPayload {
+  const isCampaign = msg.kind === "campaign";
+  const html = isCampaign ? wrapInEmailTemplate(msg.html, DEFAULT_UNSUBSCRIBE_URL) : msg.html;
+
   return {
     from: msg.from || env.RESEND_FROM || DEFAULT_FROM,
     to,
     subject: msg.subject,
-    html: msg.html,
+    html,
     ...(msg.text ? { text: msg.text } : {}),
     ...(msg.replyTo ? { reply_to: msg.replyTo } : {}),
     ...(msg.attachments ? { attachments: msg.attachments } : {}),
@@ -72,6 +78,10 @@ async function handleCampaign(env: Env, msg: EmailMessage): Promise<void> {
           : markRecipientSent(cfg, r.id),
       ),
     );
+
+    if (recipients.length === 100) {
+      await new Promise((r) => setTimeout(r, 1200));
+    }
   }
 
   const counts = await getRecipientCounts(cfg, campaignId);

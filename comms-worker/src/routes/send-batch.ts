@@ -25,9 +25,9 @@ export async function handleSendBatch(request: Request, env: Env, origin: string
       return jsonResp({ error: "Missing required fields: subject, html" }, 400, origin);
     }
 
-    if (!body.toList?.length && (!body.recipientIds?.length || !body.campaignId)) {
+    if (!body.toList?.length && !body.campaignId) {
       return jsonResp(
-        { error: "Missing recipients: provide toList or (campaignId + recipientIds)" },
+        { error: "Missing recipients: provide toList or campaignId" },
         400,
         origin,
       );

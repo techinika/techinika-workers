@@ -10,6 +10,10 @@ export interface ResendPayload {
   attachments?: { filename: string; content: string; contentType?: string }[];
 }
 
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 export async function resendSend(env: Env, payload: ResendPayload): Promise<void> {
   const res = await fetch("https://api.resend.com/emails", {
     method: "POST",
@@ -33,9 +37,15 @@ export interface ResendBatchResult {
 
 export async function resendBatch(env: Env, payloads: ResendPayload[]): Promise<ResendBatchResult[]> {
   const results: ResendBatchResult[] = [];
+  const BATCH_SIZE = 100;
+  const THROTTLE_MS = 1100;
 
-  for (let i = 0; i < payloads.length; i += 100) {
-    const batch = payloads.slice(i, i + 100);
+  for (let i = 0; i < payloads.length; i += BATCH_SIZE) {
+    if (i > 0) {
+      await sleep(THROTTLE_MS);
+    }
+
+    const batch = payloads.slice(i, i + BATCH_SIZE);
     const res = await fetch("https://api.resend.com/emails/batch", {
       method: "POST",
       headers: {
@@ -47,6 +57,24 @@ export async function resendBatch(env: Env, payloads: ResendPayload[]): Promise<
 
     if (!res.ok) {
       const errText = await res.text();
+      if (res.status === 429) {
+        await sleep(2000);
+        const retry = await fetch("https://api.resend.com/emails/batch", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${env.RESEND_API_KEY}`,
+          },
+          body: JSON.stringify(batch),
+        });
+        if (!retry.ok) {
+          const retryErr = await retry.text();
+          throw new Error(`Resend batch failed after retry: ${retry.status} ${retryErr}`);
+        }
+        const retryResults = await retry.json() as ResendBatchResult[];
+        results.push(...retryResults);
+        continue;
+      }
       throw new Error(`Resend batch failed: ${res.status} ${errText}`);
     }
 
