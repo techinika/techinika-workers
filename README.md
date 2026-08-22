@@ -7,7 +7,7 @@ independently.
 ```
 workers/
 ├── api-worker/       main.api.techinika.com     Org-cms CRUD (companies, events, opportunities, applications)
-├── ai-worker/        ai.api.techinika.com       Gemini: content generation, article summaries, editorial feedback, applicant comparison
+├── ai-worker/        ai.api.techinika.com       Gemini: content generation, article summaries, editorial feedback, applicant comparison, article↔company matching
 ├── comms-worker/     comms.api.techinika.com    Resend email (from no-reply@techinika.com): single sends, campaigns (Cloudflare Queues), subscription reminders
 ├── comms-consumer/   (no route)                 Queue consumer: sends queued campaign emails via Resend batch API
 └── uploads-worker/   uploads.api.techinika.com  Uploads to R2 (assets.techinika.com), lossless PNG optimization on ingest
@@ -22,7 +22,7 @@ key so it never ships to a browser bundle.
 | Capability                                                         | Worker                                | Consumers          |
 | ------------------------------------------------------------------ | ------------------------------------- | ------------------ |
 | Org CRUD (companies/events/opportunities/applications)             | `api-worker`                        | org-cms            |
-| AI generation / summaries / editorial feedback / applicant compare | `ai-worker`                         | blog, cms, org-cms |
+| AI generation / summaries / editorial feedback / applicant compare / article↔company matching | `ai-worker`                         | blog, cms, org-cms |
 | Transactional email + campaigns (Resend, Cloudflare Queues)        | `comms-worker` + `comms-consumer` | blog, cms, org-cms |
 | Image/asset upload (R2, served from`assets.techinika.com`)       | `uploads-worker`                    | blog, cms, org-cms |
 
