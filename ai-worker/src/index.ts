@@ -7,7 +7,7 @@ import { handleSummary } from "./routes/summary";
 import { handleFeedback } from "./routes/feedback";
 import { handleSEO } from "./routes/seo";
 import { handleRefine } from "./routes/refine";
-import { handleMatchCompanies } from "./routes/match";
+import { handleMatchCompanies, handleMatchBatch } from "./routes/match";
 
 export default {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
@@ -39,6 +39,9 @@ export default {
       }
       if (url.pathname === "/api/ai/match-companies" && request.method === "POST") {
         return await handleMatchCompanies(request, env, origin);
+      }
+      if (url.pathname === "/api/ai/match-batch" && request.method === "POST") {
+        return await handleMatchBatch(request, env, origin);
       }
 
       return jsonResp({ error: "Not found" }, 404, origin);
