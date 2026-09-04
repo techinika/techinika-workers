@@ -53,6 +53,23 @@ Workers use `wrangler secret put` for secrets. Do not commit secret values to `w
 
 - `GEMINI_API_KEY`
 
+#### `/api/ai/generate` request options
+
+`POST /api/ai/generate` accepts:
+
+| Field | Type | Default | Description |
+| ----- | ---- | ------- | ----------- |
+| `prompt` | string | — | The user prompt / source material (required) |
+| `type` | string | `"article"` | Response persona/topic selector when `system` is not supplied |
+| `model` | string | `"gemini-2.5-flash"` | Gemini model id |
+| `system` | string | built-in | Optional custom system instruction (overrides the default "Techinika Assistant" prompt) |
+| `temperature` | number | `0.7` | Generation temperature |
+| `json` | boolean | `false` | Request a raw JSON response (`responseMimeType: application/json`). When `true`, the endpoint returns the parsed JSON directly instead of `{ html }` |
+
+Default response: `{ html: string }`. With `json: true`, the parsed JSON object is returned as-is
+(e.g. the CMS article generator sends its journalist system prompt + source material and gets back
+`{ title, body }`). Code fences (```` ```html ```` / ```` ```json ````) are stripped automatically.
+
 ### comms-worker / comms-consumer
 
 - `RESEND_API_KEY`

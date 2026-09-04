@@ -73,7 +73,7 @@ export async function geminiGenerate(env: Env, req: GeminiRequest): Promise<stri
 
 export function cleanHtml(text: string): string {
   return text
-    .replace(/^```html\s*/, "")
+    .replace(/^```(?:html|json)\s*/i, "")
     .replace(/^```\s*/, "")
     .replace(/```$/, "")
     .trim();
