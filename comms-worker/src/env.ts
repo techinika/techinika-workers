@@ -20,8 +20,6 @@ export interface EmailMessage {
 }
 
 export interface Env {
-  RESEND_API_KEY: string;
-  RESEND_FROM: string;
   SUPABASE_URL: string;
   SUPABASE_ANON_KEY: string;
   SUPABASE_SERVICE_KEY: string;

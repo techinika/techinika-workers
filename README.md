@@ -8,8 +8,8 @@ independently.
 workers/
 ├── api-worker/       main.api.techinika.com     Org-cms CRUD (companies, events, opportunities, applications)
 ├── ai-worker/        ai.api.techinika.com       Gemini: content generation, article summaries, editorial feedback, applicant comparison, article↔company matching (single & batch)
-├── comms-worker/     comms.api.techinika.com    Resend email (from no-reply@techinika.com): single sends, campaigns (Cloudflare Queues), subscription reminders
-├── comms-consumer/   (no route)                 Queue consumer: sends queued campaign emails via Resend batch API
+├── comms-worker/     comms.api.techinika.com    Amazon SES email (from no-reply@techinika.com): single sends, campaigns (Cloudflare Queues), subscription reminders
+├── comms-consumer/   (no route)                 Queue consumer: signs & sends queued emails via Amazon SES (Signature V4, SendRawEmail)
 └── uploads-worker/   uploads.api.techinika.com  Uploads to R2 (assets.techinika.com), lossless PNG optimization on ingest
 ```
 
@@ -23,13 +23,15 @@ key so it never ships to a browser bundle.
 | ------------------------------------------------------------------ | ------------------------------------- | ------------------ |
 | Org CRUD (companies/events/opportunities/applications)             | `api-worker`                        | org-cms            |
 | AI generation / summaries / editorial feedback / applicant compare / article↔company matching (single & batch) | `ai-worker`                         | blog, cms, org-cms |
-| Transactional email + campaigns (Resend, Cloudflare Queues)        | `comms-worker` + `comms-consumer` | blog, cms, org-cms |
+| Transactional email + campaigns (Amazon SES, Cloudflare Queues) | `comms-worker` + `comms-consumer` | blog, cms, org-cms |
 | Image/asset upload (R2, served from`assets.techinika.com`)       | `uploads-worker`                    | blog, cms, org-cms |
 
 ## Cloudflare Queues
 
-Campaign email is enqueued by `comms-worker` and drained by `comms-consumer`. The consumer calls
-Resend's batch API (up to 100 emails per call) and records per-recipient status in Supabase.
+Campaign email is enqueued by `comms-worker` and drained by `comms-consumer`. The consumer signs
+each send with AWS Signature V4 (no SDK — WebCrypto HMAC) and calls SES `SendRawEmail` per
+recipient (multipart MIME with text/html body and attachments). Per-recipient status is recorded
+in Supabase. A chunk is only re-queued when every recipient in it fails (systemic SES problem).
 
 1. Create the queue (once):
    ```
@@ -72,8 +74,12 @@ Default response: `{ html: string }`. With `json: true`, the parsed JSON object 
 
 ### comms-worker / comms-consumer
 
-- `RESEND_API_KEY`
-- `RESEND_FROM` — default sender for all transactional email: `"Techinika" <no-reply@techinika.com>`.
+Amazon SES requires a verified identity for the sending domain in the region you choose (`AWS_REGION`).
+Verify `techinika.com` (or at least `no-reply@techinika.com`) in SES before deploying:
+
+- `AWS_REGION` — e.g. `us-east-1`
+- `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` — IAM user with `ses:SendRawEmail` permission only
+- `EMAIL_FROM` — default sender for all transactional email: `"Techinika" <no-reply@techinika.com>`.
   The consumer falls back to this when a message carries no `from`. Do not set it to a
   user-facing address (`support@techinika.com`, `editorial@techinika.com`) — those are contact
   addresses only.
