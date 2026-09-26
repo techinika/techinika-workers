@@ -1,0 +1,77 @@
+-- Tables that CANNOT be locked yet — read this before trying.
+--
+-- Each of these is currently readable by the public anon key, and the exposure
+-- is real:
+--
+--   subscribers        671 rows   email
+--   users               74 rows   email, tracking_data
+--   querries             8 rows   email, name, subject, message, feedback
+--   article_feedback   104 rows   internal editorial feedback
+--   comments            21 rows   reader submissions
+--
+-- Why they are not in rls_harden_sensitive_tables.sql: editorial-cms reaches
+-- them through its *anon* client from "use client" components, so switching RLS
+-- on would empty those screens rather than lock them down.
+--
+-- Evidence (anon client = getSupabase(), i.e. createClient(url, NEXT_PUBLIC_API_KEY)):
+--
+--   subscribers       editorial-cms/supabase/modules/subscribers.ts
+--                       getSupabase() at lines 16, 38, 60, 83, 121
+--   querries          editorial-cms/supabase/modules/queries.ts
+--                       getSupabase() at lines 11, 43
+--   article_feedback  editorial-cms/supabase/modules/feedback.ts (9, 39)
+--                       editorial-cms/supabase/modules/comments.ts (239)
+--                       editorial-cms/supabase/modules/articles.ts (371, 416, 426)
+--   comments          editorial-cms/supabase/modules/comments.ts (9, 34, 59)
+--   users             editorial-cms user/author management modules
+--
+-- The CMS authenticates with auth-platform session cookies, not a Supabase
+-- session: proxy.ts forwards sb-access-token to the *auth* service, and
+-- lib/auth-server.ts sends it as a Bearer token to NEXT_PUBLIC_AUTH_URL. The
+ Supabase client in the browser is created with no session, so on these tables
+-- auth.uid() is NULL and any "own rows only" policy evaluates to false.
+--
+-- The fix is the same shape as the video work: move each page's data access to
+-- an authenticated server route that uses the service-role key, guarded by
+-- isAuthorizedEditor / requireAuthor. Concretely:
+--
+--   1. Add /api/subscribers, /api/queries, /api/feedback, /api/comments in
+--      editorial-cms, each calling checkAuthStatusServer() +
+--      isAuthorizedEditor() and using getSupabaseAdminClient().
+--   2. Repoint the affected modules at those routes instead of getSupabase().
+--   3. Then, for each table, enable RLS and grant no anon/authenticated policy
+--      (service role bypasses RLS), so the anon key reads zero rows.
+--
+-- Do not enable RLS on these tables before step 2. A partial step 3 looks like a
+-- successful migration and quietly blanks the CMS screens that depend on it.
+--
+-- One asymmetry worth knowing about while doing this: several of these tables
+-- still need anonymous *writes*. ContactForm.tsx and RequestForm.tsx in
+-- techinika-blog are "use client" and insert into querries; the article
+-- discussion page inserts into comments and upserts into users via
+-- supabase/crud/INSERT/*. So the target state for those tables is "anon may
+-- INSERT, nobody but the service role may SELECT or UPDATE", which means an
+-- INSERT policy plus the deliberate absence of a SELECT policy — not a blanket
+-- deny.
+
+-- Reference DDL for step 3, once the CMS routes exist:
+
+-- ALTER TABLE public.subscribers ENABLE ROW LEVEL SECURITY;
+-- ALTER TABLE public.querries ENABLE ROW LEVEL SECURITY;
+-- ALTER TABLE public.article_feedback ENABLE ROW LEVEL SECURITY;
+-- ALTER TABLE public.comments ENABLE ROW LEVEL SECURITY;
+-- ALTER TABLE public.users ENABLE ROW LEVEL SECURITY;
+
+-- querries: public contact form still needs to insert, nobody may read.
+-- DROP POLICY IF EXISTS "querries_insert_anon" ON public.querries;
+-- CREATE POLICY "querries_insert_anon" ON public.querries
+--   FOR INSERT WITH CHECK (true);
+
+-- comments: reader submissions, same shape.
+-- DROP POLICY IF EXISTS "comments_insert_anon" ON public.comments;
+-- CREATE POLICY "comments_insert_anon" ON public.comments
+--   FOR INSERT WITH CHECK (true);
+
+-- subscribers, article_feedback, users: no policies at all. RLS with no
+-- policy denies every command to anon and authenticated, and service_role
+-- bypasses RLS, so the CMS and comms worker keep working unchanged.
