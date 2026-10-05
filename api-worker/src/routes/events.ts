@@ -1,6 +1,17 @@
 import { Env } from "../env";
 import { jsonResp, supabaseHeaders, supabaseGet, supabaseInsert, supabaseUpdate, supabaseDelete, supabaseCount } from "../supabase";
-import { verifyAuth } from "../auth";
+import { requireCompany, requireUser, EVENT_ROLES, MembershipOutcome } from "../authz";
+
+// ── Event authorization helper ──────────────────────────────
+
+async function authorizeEvent(request: Request, env: Env, origin: string | null, eventId: string, roles = EVENT_ROLES): Promise<MembershipOutcome> {
+  const eventRes = await supabaseGet(env, "events", `id=eq.${eventId}&select=organizer_id&limit=1`);
+  if (!eventRes.ok) return { ok: false, response: jsonResp({ error: "Event not found" }, 404, origin) };
+  const events = await eventRes.json() as { organizer_id?: string }[];
+  const organizerId = events[0]?.organizer_id;
+  if (!organizerId) return { ok: false, response: jsonResp({ error: "Event not found" }, 404, origin) };
+  return requireCompany(request, env, origin, organizerId, roles);
+}
 
 // ── Events CRUD ─────────────────────────────────────────────
 
@@ -12,7 +23,8 @@ export async function handleGetEventById(env: Env, eventId: string, origin: stri
 }
 
 export async function handleCreateEvent(request: Request, env: Env, origin: string | null) {
-  const body = await request.json();
+  const body = await request.json() as Record<string, unknown>;
+  delete body?.id;
   const res = await supabaseInsert(env, "events", body);
   if (!res.ok) return jsonResp({ error: await res.text() }, 400, origin);
   const data = await res.json() as Record<string, unknown>[];
@@ -21,6 +33,8 @@ export async function handleCreateEvent(request: Request, env: Env, origin: stri
 
 export async function handleUpdateEvent(request: Request, env: Env, eventId: string, origin: string | null) {
   const body = await request.json() as Record<string, unknown>;
+  delete body?.id;
+  delete body?.organizer_id;
   const res = await supabaseUpdate(env, "events", `id=eq.${eventId}`, { ...body, updated_at: new Date().toISOString() });
   if (!res.ok) return jsonResp({ error: await res.text() }, 400, origin);
   const data = await res.json() as Record<string, unknown>[];
@@ -41,8 +55,10 @@ export async function handleGetEventSchedules(env: Env, eventId: string, origin:
   return jsonResp(await res.json(), 200, origin);
 }
 
-export async function handleCreateEventSchedule(request: Request, env: Env, origin: string | null) {
-  const body = await request.json();
+export async function handleCreateEventSchedule(request: Request, env: Env, eventId: string, origin: string | null) {
+  const body = await request.json() as Record<string, unknown>;
+  delete body?.id;
+  body.event_id = eventId;
   const res = await supabaseInsert(env, "event_schedule", body);
   if (!res.ok) return jsonResp({ error: await res.text() }, 400, origin);
   const data = await res.json() as Record<string, unknown>[];
@@ -51,6 +67,8 @@ export async function handleCreateEventSchedule(request: Request, env: Env, orig
 
 export async function handleUpdateEventSchedule(request: Request, env: Env, scheduleId: string, origin: string | null) {
   const body = await request.json() as Record<string, unknown>;
+  delete body?.id;
+  delete body?.event_id;
   const res = await supabaseUpdate(env, "event_schedule", `id=eq.${scheduleId}`, { ...body, updated_at: new Date().toISOString() });
   if (!res.ok) return jsonResp({ error: await res.text() }, 400, origin);
   const data = await res.json() as Record<string, unknown>[];
@@ -71,8 +89,10 @@ export async function handleGetEventTickets(env: Env, eventId: string, origin: s
   return jsonResp(await res.json(), 200, origin);
 }
 
-export async function handleCreateEventTicket(request: Request, env: Env, origin: string | null) {
-  const body = await request.json();
+export async function handleCreateEventTicket(request: Request, env: Env, eventId: string, origin: string | null) {
+  const body = await request.json() as Record<string, unknown>;
+  delete body?.id;
+  body.event_id = eventId;
   const res = await supabaseInsert(env, "event_tickets", body);
   if (!res.ok) return jsonResp({ error: await res.text() }, 400, origin);
   const data = await res.json() as Record<string, unknown>[];
@@ -81,6 +101,8 @@ export async function handleCreateEventTicket(request: Request, env: Env, origin
 
 export async function handleUpdateEventTicket(request: Request, env: Env, ticketId: string, origin: string | null) {
   const body = await request.json() as Record<string, unknown>;
+  delete body?.id;
+  delete body?.event_id;
   const res = await supabaseUpdate(env, "event_tickets", `id=eq.${ticketId}`, { ...body, updated_at: new Date().toISOString() });
   if (!res.ok) return jsonResp({ error: await res.text() }, 400, origin);
   const data = await res.json() as Record<string, unknown>[];
@@ -101,8 +123,10 @@ export async function handleGetEventRegistrations(env: Env, eventId: string, ori
   return jsonResp(await res.json(), 200, origin);
 }
 
-export async function handleCreateEventRegistration(request: Request, env: Env, origin: string | null) {
-  const body = await request.json();
+export async function handleCreateEventRegistration(request: Request, env: Env, eventId: string, origin: string | null) {
+  const body = await request.json() as Record<string, unknown>;
+  delete body?.id;
+  body.event_id = eventId;
   const res = await supabaseInsert(env, "event_registrations", body);
   if (!res.ok) return jsonResp({ error: await res.text() }, 400, origin);
   const data = await res.json() as Record<string, unknown>[];
@@ -110,7 +134,9 @@ export async function handleCreateEventRegistration(request: Request, env: Env, 
 }
 
 export async function handleUpdateEventRegistration(request: Request, env: Env, regId: string, origin: string | null) {
-  const body = await request.json();
+  const body = await request.json() as Record<string, unknown>;
+  delete body?.id;
+  delete body?.event_id;
   const res = await supabaseUpdate(env, "event_registrations", `id=eq.${regId}`, body);
   if (!res.ok) return jsonResp({ error: await res.text() }, 400, origin);
   const data = await res.json() as Record<string, unknown>[];
@@ -126,8 +152,9 @@ export async function handleGetEventMetaDetails(env: Env, eventId: string, origi
   return jsonResp(data[0] || null, 200, origin);
 }
 
-export async function handleUpsertEventMetaDetails(request: Request, env: Env, origin: string | null) {
+export async function handleUpsertEventMetaDetails(request: Request, env: Env, eventId: string, origin: string | null) {
   const body = await request.json() as Record<string, unknown>;
+  body.event_id = eventId;
   const res = await fetch(`${env.SUPABASE_URL}/rest/v1/event_meta_details`, {
     method: "POST",
     headers: { ...supabaseHeaders(env), Prefer: "return=representation,resolution=merge-duplicates" },
@@ -147,8 +174,10 @@ export async function handleGetEventSpeakers(env: Env, eventId: string, origin: 
   return jsonResp(await res.json(), 200, origin);
 }
 
-export async function handleAddEventSpeaker(request: Request, env: Env, origin: string | null) {
-  const body = await request.json();
+export async function handleAddEventSpeaker(request: Request, env: Env, eventId: string, origin: string | null) {
+  const body = await request.json() as Record<string, unknown>;
+  delete body?.id;
+  body.event_id = eventId;
   const res = await supabaseInsert(env, "event_speakers", body);
   if (!res.ok) return jsonResp({ error: await res.text() }, 400, origin);
   const data = await res.json() as Record<string, unknown>[];
@@ -163,7 +192,8 @@ export async function handleGetAllSpeakers(env: Env, origin: string | null) {
 }
 
 export async function handleCreateSpeaker(request: Request, env: Env, origin: string | null) {
-  const body = await request.json();
+  const body = await request.json() as Record<string, unknown>;
+  delete body?.id;
   const res = await supabaseInsert(env, "speakers", body);
   if (!res.ok) return jsonResp({ error: await res.text() }, 400, origin);
   const data = await res.json() as Record<string, unknown>[];
@@ -171,7 +201,8 @@ export async function handleCreateSpeaker(request: Request, env: Env, origin: st
 }
 
 export async function handleUpdateSpeaker(request: Request, env: Env, speakerId: string, origin: string | null) {
-  const body = await request.json();
+  const body = await request.json() as Record<string, unknown>;
+  delete body?.id;
   const res = await supabaseUpdate(env, "speakers", `id=eq.${speakerId}`, body);
   if (!res.ok) return jsonResp({ error: await res.text() }, 400, origin);
   const data = await res.json() as Record<string, unknown>[];
@@ -193,8 +224,10 @@ export async function handleGetEventPartners(env: Env, eventId: string, origin: 
   return jsonResp(await res.json(), 200, origin);
 }
 
-export async function handleAddEventPartner(request: Request, env: Env, origin: string | null) {
-  const body = await request.json();
+export async function handleAddEventPartner(request: Request, env: Env, eventId: string, origin: string | null) {
+  const body = await request.json() as Record<string, unknown>;
+  delete body?.id;
+  body.event_id = eventId;
   const res = await supabaseInsert(env, "event_companies", body);
   if (!res.ok) return jsonResp({ error: await res.text() }, 400, origin);
   const data = await res.json() as Record<string, unknown>[];
@@ -202,7 +235,9 @@ export async function handleAddEventPartner(request: Request, env: Env, origin: 
 }
 
 export async function handleUpdateEventPartner(request: Request, env: Env, partnerId: string, origin: string | null) {
-  const body = await request.json();
+  const body = await request.json() as Record<string, unknown>;
+  delete body?.id;
+  delete body?.event_id;
   const res = await supabaseUpdate(env, "event_companies", `id=eq.${partnerId}`, body);
   if (!res.ok) return jsonResp({ error: await res.text() }, 400, origin);
   const data = await res.json() as Record<string, unknown>[];
@@ -269,7 +304,16 @@ export async function routeEvents(request: Request, env: Env, url: URL, origin: 
 
   // Event CRUD
   if (path === "/api/events" && method === "POST") {
-    if (!(await verifyAuth(request, env))) return jsonResp({ error: "Unauthorized" }, 401, origin);
+    let organizerId: string | null = null;
+    try {
+      const body = await request.clone().json() as { organizer_id?: string };
+      organizerId = body.organizer_id || null;
+    } catch {
+      return jsonResp({ error: "Invalid JSON body" }, 400, origin);
+    }
+    if (!organizerId) return jsonResp({ error: "organizer_id is required" }, 400, origin);
+    const auth = await requireCompany(request, env, origin, organizerId, EVENT_ROLES);
+    if (!auth.ok) return auth.response;
     return handleCreateEvent(request, env, origin);
   }
   if (path.match(/^\/api\/events\/[^/]+$/) && method === "GET") {
@@ -277,13 +321,15 @@ export async function routeEvents(request: Request, env: Env, url: URL, origin: 
     return handleGetEventById(env, id, origin);
   }
   if (path.match(/^\/api\/events\/[^/]+$/) && method === "PATCH") {
-    if (!(await verifyAuth(request, env))) return jsonResp({ error: "Unauthorized" }, 401, origin);
     const id = path.split("/")[3];
+    const auth = await authorizeEvent(request, env, origin, id, EVENT_ROLES);
+    if (!auth.ok) return auth.response;
     return handleUpdateEvent(request, env, id, origin);
   }
   if (path.match(/^\/api\/events\/[^/]+$/) && method === "DELETE") {
-    if (!(await verifyAuth(request, env))) return jsonResp({ error: "Unauthorized" }, 401, origin);
     const id = path.split("/")[3];
+    const auth = await authorizeEvent(request, env, origin, id, EVENT_ROLES);
+    if (!auth.ok) return auth.response;
     return handleDeleteEvent(env, id, origin);
   }
 
@@ -293,16 +339,22 @@ export async function routeEvents(request: Request, env: Env, url: URL, origin: 
     return handleGetEventSchedules(env, id, origin);
   }
   if (path.match(/^\/api\/events\/[^/]+\/schedules$/) && method === "POST") {
-    if (!(await verifyAuth(request, env))) return jsonResp({ error: "Unauthorized" }, 401, origin);
-    return handleCreateEventSchedule(request, env, origin);
+    const id = path.split("/")[3];
+    const auth = await authorizeEvent(request, env, origin, id, EVENT_ROLES);
+    if (!auth.ok) return auth.response;
+    return handleCreateEventSchedule(request, env, id, origin);
   }
   if (path.match(/^\/api\/events\/[^/]+\/schedules\/[^/]+$/) && method === "PATCH") {
-    if (!(await verifyAuth(request, env))) return jsonResp({ error: "Unauthorized" }, 401, origin);
+    const id = path.split("/")[3];
+    const auth = await authorizeEvent(request, env, origin, id, EVENT_ROLES);
+    if (!auth.ok) return auth.response;
     const scheduleId = path.split("/")[5];
     return handleUpdateEventSchedule(request, env, scheduleId, origin);
   }
   if (path.match(/^\/api\/events\/[^/]+\/schedules\/[^/]+$/) && method === "DELETE") {
-    if (!(await verifyAuth(request, env))) return jsonResp({ error: "Unauthorized" }, 401, origin);
+    const id = path.split("/")[3];
+    const auth = await authorizeEvent(request, env, origin, id, EVENT_ROLES);
+    if (!auth.ok) return auth.response;
     const scheduleId = path.split("/")[5];
     return handleDeleteEventSchedule(env, scheduleId, origin);
   }
@@ -313,40 +365,54 @@ export async function routeEvents(request: Request, env: Env, url: URL, origin: 
     return handleGetEventTickets(env, id, origin);
   }
   if (path.match(/^\/api\/events\/[^/]+\/tickets$/) && method === "POST") {
-    if (!(await verifyAuth(request, env))) return jsonResp({ error: "Unauthorized" }, 401, origin);
-    return handleCreateEventTicket(request, env, origin);
+    const id = path.split("/")[3];
+    const auth = await authorizeEvent(request, env, origin, id, EVENT_ROLES);
+    if (!auth.ok) return auth.response;
+    return handleCreateEventTicket(request, env, id, origin);
   }
   if (path.match(/^\/api\/events\/[^/]+\/tickets\/[^/]+$/) && method === "PATCH") {
-    if (!(await verifyAuth(request, env))) return jsonResp({ error: "Unauthorized" }, 401, origin);
+    const id = path.split("/")[3];
+    const auth = await authorizeEvent(request, env, origin, id, EVENT_ROLES);
+    if (!auth.ok) return auth.response;
     const ticketId = path.split("/")[5];
     return handleUpdateEventTicket(request, env, ticketId, origin);
   }
   if (path.match(/^\/api\/events\/[^/]+\/tickets\/[^/]+$/) && method === "DELETE") {
-    if (!(await verifyAuth(request, env))) return jsonResp({ error: "Unauthorized" }, 401, origin);
+    const id = path.split("/")[3];
+    const auth = await authorizeEvent(request, env, origin, id, EVENT_ROLES);
+    if (!auth.ok) return auth.response;
     const ticketId = path.split("/")[5];
     return handleDeleteEventTicket(env, ticketId, origin);
   }
 
   // Event registrations
   if (path.match(/^\/api\/events\/[^/]+\/registrations$/) && method === "GET") {
-    if (!(await verifyAuth(request, env))) return jsonResp({ error: "Unauthorized" }, 401, origin);
     const id = path.split("/")[3];
+    const auth = await authorizeEvent(request, env, origin, id, EVENT_ROLES);
+    if (!auth.ok) return auth.response;
     return handleGetEventRegistrations(env, id, origin);
   }
   if (path.match(/^\/api\/events\/[^/]+\/registrations$/) && method === "POST") {
-    if (!(await verifyAuth(request, env))) return jsonResp({ error: "Unauthorized" }, 401, origin);
-    return handleCreateEventRegistration(request, env, origin);
+    const body = await request.clone().json().catch(() => null) as { event_id?: string } | null;
+    const eventId = body?.event_id || path.split("/")[3];
+    const auth = await authorizeEvent(request, env, origin, eventId, EVENT_ROLES);
+    if (!auth.ok) return auth.response;
+    return handleCreateEventRegistration(request, env, eventId, origin);
   }
   if (path.match(/^\/api\/events\/[^/]+\/registrations\/[^/]+$/) && method === "PATCH") {
-    if (!(await verifyAuth(request, env))) return jsonResp({ error: "Unauthorized" }, 401, origin);
+    const id = path.split("/")[3];
+    const auth = await authorizeEvent(request, env, origin, id, EVENT_ROLES);
+    if (!auth.ok) return auth.response;
     const regId = path.split("/")[5];
     return handleUpdateEventRegistration(request, env, regId, origin);
   }
 
   // Event meta details
   if (path.match(/^\/api\/events\/[^/]+\/meta$/) && method === "POST") {
-    if (!(await verifyAuth(request, env))) return jsonResp({ error: "Unauthorized" }, 401, origin);
-    return handleUpsertEventMetaDetails(request, env, origin);
+    const id = path.split("/")[3];
+    const auth = await authorizeEvent(request, env, origin, id, EVENT_ROLES);
+    if (!auth.ok) return auth.response;
+    return handleUpsertEventMetaDetails(request, env, id, origin);
   }
 
   // Event speakers
@@ -355,27 +421,31 @@ export async function routeEvents(request: Request, env: Env, url: URL, origin: 
     return handleGetEventSpeakers(env, id, origin);
   }
   if (path.match(/^\/api\/events\/[^/]+\/speakers$/) && method === "POST") {
-    if (!(await verifyAuth(request, env))) return jsonResp({ error: "Unauthorized" }, 401, origin);
-    return handleAddEventSpeaker(request, env, origin);
+    const id = path.split("/")[3];
+    const auth = await authorizeEvent(request, env, origin, id, EVENT_ROLES);
+    if (!auth.ok) return auth.response;
+    return handleAddEventSpeaker(request, env, id, origin);
   }
   if (path.match(/^\/api\/events\/[^/]+\/speakers\/[^/]+$/) && method === "DELETE") {
-    if (!(await verifyAuth(request, env))) return jsonResp({ error: "Unauthorized" }, 401, origin);
+    const id = path.split("/")[3];
+    const auth = await authorizeEvent(request, env, origin, id, EVENT_ROLES);
+    if (!auth.ok) return auth.response;
     const parts = path.split("/");
     return handleRemoveEventSpeaker(env, parts[3], parts[5], origin);
   }
 
-  // Speaker CRUD (list/create/update)
+  // Speaker CRUD
   if (path === "/api/speakers" && method === "POST") {
-    if (!(await verifyAuth(request, env))) return jsonResp({ error: "Unauthorized" }, 401, origin);
+    const user = await requireUser(request, env, origin);
+    if (!user.ok) return user.response;
     return handleCreateSpeaker(request, env, origin);
   }
   if (path.match(/^\/api\/speakers\/[^/]+$/) && method === "PATCH") {
-    if (!(await verifyAuth(request, env))) return jsonResp({ error: "Unauthorized" }, 401, origin);
+    const user = await requireUser(request, env, origin);
+    if (!user.ok) return user.response;
     const speakerId = path.split("/")[3];
     return handleUpdateSpeaker(request, env, speakerId, origin);
   }
-
-  // Speaker CRUD (list/create/update)
   if (path === "/api/speakers" && method === "GET") return handleGetAllSpeakers(env, origin);
 
   // Event partners
@@ -384,35 +454,45 @@ export async function routeEvents(request: Request, env: Env, url: URL, origin: 
     return handleGetEventPartners(env, id, origin);
   }
   if (path.match(/^\/api\/events\/[^/]+\/partners$/) && method === "POST") {
-    if (!(await verifyAuth(request, env))) return jsonResp({ error: "Unauthorized" }, 401, origin);
-    return handleAddEventPartner(request, env, origin);
+    const id = path.split("/")[3];
+    const auth = await authorizeEvent(request, env, origin, id, EVENT_ROLES);
+    if (!auth.ok) return auth.response;
+    return handleAddEventPartner(request, env, id, origin);
   }
   if (path.match(/^\/api\/events\/[^/]+\/partners\/[^/]+$/) && method === "PATCH") {
-    if (!(await verifyAuth(request, env))) return jsonResp({ error: "Unauthorized" }, 401, origin);
+    const id = path.split("/")[3];
+    const auth = await authorizeEvent(request, env, origin, id, EVENT_ROLES);
+    if (!auth.ok) return auth.response;
     const partnerId = path.split("/")[5];
     return handleUpdateEventPartner(request, env, partnerId, origin);
   }
   if (path.match(/^\/api\/events\/[^/]+\/partners\/[^/]+$/) && method === "DELETE") {
-    if (!(await verifyAuth(request, env))) return jsonResp({ error: "Unauthorized" }, 401, origin);
+    const id = path.split("/")[3];
+    const auth = await authorizeEvent(request, env, origin, id, EVENT_ROLES);
+    if (!auth.ok) return auth.response;
     const partnerId = path.split("/")[5];
     return handleDeleteEventPartner(env, partnerId, origin);
   }
 
   // Event invoices/financials
   if (path.match(/^\/api\/events\/[^/]+\/invoices$/) && method === "GET") {
-    if (!(await verifyAuth(request, env))) return jsonResp({ error: "Unauthorized" }, 401, origin);
     const id = path.split("/")[3];
+    const auth = await authorizeEvent(request, env, origin, id, EVENT_ROLES);
+    if (!auth.ok) return auth.response;
     return handleGetEventInvoices(env, id, origin);
   }
   if (path.match(/^\/api\/events\/[^/]+\/financials$/) && method === "GET") {
-    if (!(await verifyAuth(request, env))) return jsonResp({ error: "Unauthorized" }, 401, origin);
     const id = path.split("/")[3];
+    const auth = await authorizeEvent(request, env, origin, id, EVENT_ROLES);
+    if (!auth.ok) return auth.response;
     return handleGetEventFinancials(env, id, origin);
   }
 
   // Event stats
   if (path.match(/^\/api\/events\/[^/]+\/stats$/) && method === "GET") {
     const id = path.split("/")[3];
+    const auth = await authorizeEvent(request, env, origin, id, EVENT_ROLES);
+    if (!auth.ok) return auth.response;
     return handleGetEventStats(env, id, origin);
   }
 

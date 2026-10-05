@@ -1,8 +1,17 @@
 import { Env } from "../env";
 import { jsonResp, supabaseGet, supabaseInsert, supabaseUpdate, supabaseDelete } from "../supabase";
-import { verifyAuth } from "../auth";
+import {
+  requireUser,
+  requireSameUser,
+  requireCompany,
+  getMembership,
+  getMembershipById,
+  COMPANY_ROLES,
+  Identity,
+  Membership,
+} from "../authz";
 
-// ── Company Reads ────────────────────────────────────────────
+// ── Company Reads (public) ──────────────────────────────────
 
 export async function handleGetCompanyBySlug(env: Env, slug: string, origin: string | null) {
   const res = await supabaseGet(env, "featured_startups", `slug=eq.${slug}&limit=1`);
@@ -45,16 +54,33 @@ export async function handleGetCompanyOpportunities(env: Env, companyId: string,
 
 // ── Company Writes ───────────────────────────────────────────
 
-export async function handleCreateCompany(request: Request, env: Env, origin: string | null) {
-  const body = await request.json();
+export async function handleCreateCompany(request: Request, env: Env, origin: string | null, identity: Identity) {
+  const body = await request.json() as Record<string, unknown>;
+  delete body?.id;
   const res = await supabaseInsert(env, "featured_startups", body);
   if (!res.ok) return jsonResp({ error: await res.text() }, 400, origin);
   const data = await res.json() as Record<string, unknown>[];
-  return jsonResp(data[0], 201, origin);
+  const company = data[0];
+
+  // The creator automatically becomes the owner (active) of their company.
+  if (company && typeof company.id === "string" && identity.userId) {
+    await supabaseInsert(env, "user_company", {
+      user_id: identity.userId,
+      company_id: company.id,
+      role: "creator",
+      status: "active",
+      added_by: identity.userId,
+    });
+    await supabaseUpdate(env, "featured_startups", `id=eq.${company.id}`, { claimed: true });
+  }
+
+  return jsonResp(company, 201, origin);
 }
 
 export async function handleUpdateCompany(request: Request, env: Env, companyId: string, origin: string | null) {
   const body = await request.json() as Record<string, unknown>;
+  delete body?.id;
+  delete body?.slug;
   const res = await supabaseUpdate(env, "featured_startups", `id=eq.${companyId}`, { ...body, updated_at: new Date().toISOString() });
   if (!res.ok) return jsonResp({ error: await res.text() }, 400, origin);
   const data = await res.json() as Record<string, unknown>[];
@@ -67,14 +93,32 @@ export async function handleDeleteCompany(env: Env, companyId: string, origin: s
   return jsonResp({ success: true }, 200, origin);
 }
 
-export async function handleClaimCompany(request: Request, env: Env, origin: string | null) {
-  const body = await request.json() as { user_id: string; company_id: string; added_by: string };
+export async function handleClaimCompany(request: Request, env: Env, origin: string | null, identity: Identity) {
+  const body = await request.json() as { user_id?: string; company_id?: string; added_by?: string };
+  if (!body.company_id) return jsonResp({ error: "company_id is required" }, 400, origin);
+  if (body.user_id && body.user_id !== identity.userId) {
+    return jsonResp({ error: "Forbidden" }, 403, origin);
+  }
+  const userId = identity.userId as string;
+
+  // Cannot claim a company you already have a link with.
+  const existing = await getMembership(env, userId, body.company_id);
+  if (existing) return jsonResp({ error: "You already have a request or membership for this company" }, 409, origin);
+
+  // Company must exist and not already be claimed by someone else.
+  const companyRes = await supabaseGet(env, "featured_startups", `id=eq.${body.company_id}&select=id,claimed&limit=1`);
+  if (!companyRes.ok) return jsonResp({ error: await companyRes.text() }, 400, origin);
+  const companies = await companyRes.json() as { id: string; claimed?: boolean | null }[];
+  const company = companies[0];
+  if (!company) return jsonResp({ error: "Company not found" }, 404, origin);
+  if (company.claimed) return jsonResp({ error: "This company has already been claimed" }, 409, origin);
+
   const insertRes = await supabaseInsert(env, "user_company", {
-    user_id: body.user_id,
+    user_id: userId,
     company_id: body.company_id,
     role: "manager",
     status: "confirmation_pending",
-    added_by: body.added_by,
+    added_by: body.added_by || userId,
   });
   if (!insertRes.ok) return jsonResp({ error: await insertRes.text() }, 400, origin);
   await supabaseUpdate(env, "featured_startups", `id=eq.${body.company_id}`, { claimed: true });
@@ -128,8 +172,8 @@ export async function handleGetCompanyUsers(env: Env, companyId: string, origin:
   return jsonResp(await res.json(), 200, origin);
 }
 
-export async function handleAddCompanyUser(request: Request, env: Env, companyId: string, origin: string | null) {
-  const body = await request.json() as { user_email?: string; user_id?: string; role: string; added_by: string; status?: string };
+export async function handleAddCompanyUser(request: Request, env: Env, companyId: string, origin: string | null, identity: Identity) {
+  const body = await request.json() as { user_email?: string; user_id?: string; role: string; status?: string; added_by?: string };
 
   let userId = body.user_id;
   if (!userId && body.user_email) {
@@ -141,28 +185,65 @@ export async function handleAddCompanyUser(request: Request, env: Env, companyId
   }
   if (!userId) return jsonResp({ error: "user_id or user_email required" }, 400, origin);
 
+  const allowedRoles = ["creator", "manager", "events_manager", "opportunities_manager", "employee"];
+  const role = body.role;
+  if (!allowedRoles.includes(role)) return jsonResp({ error: "Invalid role" }, 400, origin);
+
+  const status = body.status === "accepted" || body.status === "active" ? body.status : "confirmation_pending";
+
+  // Managers may push a user straight to an active membership.
   const res = await supabaseInsert(env, "user_company", {
     company_id: companyId,
     user_id: userId,
-    role: body.role,
-    status: body.status || "confirmation_pending",
-    added_by: body.added_by,
+    role,
+    status,
+    added_by: identity.userId || body.added_by || null,
   });
   if (!res.ok) return jsonResp({ error: await res.text() }, 400, origin);
   const data = await res.json() as Record<string, unknown>[];
   return jsonResp(data[0], 201, origin);
 }
 
-export async function handleUpdateCompanyUser(request: Request, env: Env, userCompanyId: string, origin: string | null) {
+// Users may change their own role freely, but cannot self-approve their status.
+// Managers/creators may change another member's role and approve/reject status.
+export async function handleUpdateCompanyUser(
+  request: Request,
+  env: Env,
+  origin: string | null,
+  target: Membership,
+  isSelf: boolean,
+  manager: boolean,
+) {
   const body = await request.json() as Record<string, unknown>;
-  const res = await supabaseUpdate(env, "user_company", `id=eq.${userCompanyId}`, { ...body, updated_at: new Date().toISOString() });
+  const updates: Record<string, unknown> = { updated_at: new Date().toISOString() };
+
+  if (isSelf) {
+    if (body.role !== undefined) updates.role = body.role;
+    if (body.status !== undefined) {
+      if (body.status === "accepted" || body.status === "active") {
+        return jsonResp({ error: "You cannot approve your own membership" }, 403, origin);
+      }
+      updates.status = body.status;
+    }
+  } else {
+    if (!manager) {
+      return jsonResp({ error: "Forbidden" }, 403, origin);
+    }
+    if (body.role !== undefined) updates.role = body.role;
+    if (body.status !== undefined) updates.status = body.status;
+  }
+
+  const res = await supabaseUpdate(env, "user_company", `id=eq.${target.id}`, updates);
   if (!res.ok) return jsonResp({ error: await res.text() }, 400, origin);
   const data = await res.json() as Record<string, unknown>[];
   return jsonResp(data[0], 200, origin);
 }
 
-export async function handleDeleteCompanyUser(env: Env, userCompanyId: string, origin: string | null) {
-  const res = await supabaseDelete(env, "user_company", `id=eq.${userCompanyId}`);
+export async function handleDeleteCompanyUser(env: Env, origin: string | null, target: Membership, manager: boolean, isSelf: boolean) {
+  if (!isSelf && !manager) {
+    return jsonResp({ error: "Forbidden" }, 403, origin);
+  }
+  const res = await supabaseDelete(env, "user_company", `id=eq.${target.id}`);
   if (!res.ok) return jsonResp({ error: await res.text() }, 400, origin);
   return jsonResp({ success: true }, 200, origin);
 }
@@ -187,7 +268,7 @@ export async function handleGetCompanyIndustries(env: Env, companyId: string, or
 export async function handleSetCompanyIndustries(request: Request, env: Env, companyId: string, origin: string | null) {
   const body = await request.json() as { industry_ids: string[] };
   await supabaseDelete(env, "company_industries", `company_id=eq.${companyId}`);
-  if (body.industry_ids.length === 0) return jsonResp({ success: true }, 200, origin);
+  if ((body.industry_ids || []).length === 0) return jsonResp({ success: true }, 200, origin);
   const inserts = body.industry_ids.map(industry_id => ({ company_id: companyId, industry_id }));
   const res = await fetch(`${env.SUPABASE_URL}/rest/v1/company_industries`, {
     method: "POST",
@@ -219,8 +300,9 @@ export async function routeCompanies(request: Request, env: Env, url: URL, origi
   // All companies
   if (path === "/api/companies" && method === "GET") return handleGetAllCompanies(env, origin);
   if (path === "/api/companies" && method === "POST") {
-    if (!(await verifyAuth(request, env))) return jsonResp({ error: "Unauthorized" }, 401, origin);
-    return handleCreateCompany(request, env, origin);
+    const user = await requireUser(request, env, origin);
+    if (!user.ok) return user.response;
+    return handleCreateCompany(request, env, origin, user.identity);
   }
 
   // Search companies
@@ -240,91 +322,117 @@ export async function routeCompanies(request: Request, env: Env, url: URL, origi
 
   // Update company
   if (path.match(/^\/api\/companies\/[^/]+$/) && method === "PATCH") {
-    if (!(await verifyAuth(request, env))) return jsonResp({ error: "Unauthorized" }, 401, origin);
     const id = path.split("/")[3];
+    const auth = await requireCompany(request, env, origin, id, COMPANY_ROLES);
+    if (!auth.ok) return auth.response;
     return handleUpdateCompany(request, env, id, origin);
   }
 
   // Delete company
   if (path.match(/^\/api\/companies\/[^/]+$/) && method === "DELETE") {
-    if (!(await verifyAuth(request, env))) return jsonResp({ error: "Unauthorized" }, 401, origin);
     const id = path.split("/")[3];
+    const auth = await requireCompany(request, env, origin, id, COMPANY_ROLES);
+    if (!auth.ok) return auth.response;
     return handleDeleteCompany(env, id, origin);
   }
 
   // Claim company
   if (path === "/api/companies/claim" && method === "POST") {
-    if (!(await verifyAuth(request, env))) return jsonResp({ error: "Unauthorized" }, 401, origin);
-    return handleClaimCompany(request, env, origin);
+    const user = await requireUser(request, env, origin);
+    if (!user.ok) return user.response;
+    return handleClaimCompany(request, env, origin, user.identity);
   }
 
   // User companies
   if (path.match(/^\/api\/users\/[^/]+\/companies$/) && method === "GET") {
-    if (!(await verifyAuth(request, env))) return jsonResp({ error: "Unauthorized" }, 401, origin);
     const userId = path.split("/")[3];
+    const user = await requireSameUser(request, env, origin, userId);
+    if (!user.ok) return user.response;
     return handleGetUserCompanies(env, userId, origin);
   }
 
   // User pending requests
   if (path.match(/^\/api\/users\/[^/]+\/pending-requests$/) && method === "GET") {
-    if (!(await verifyAuth(request, env))) return jsonResp({ error: "Unauthorized" }, 401, origin);
     const userId = path.split("/")[3];
+    const user = await requireSameUser(request, env, origin, userId);
+    if (!user.ok) return user.response;
     return handleGetUserPendingRequests(env, userId, origin);
   }
 
   // User pending request by company
   if (path.match(/^\/api\/users\/[^/]+\/pending-request\/[^/]+$/) && method === "GET") {
-    if (!(await verifyAuth(request, env))) return jsonResp({ error: "Unauthorized" }, 401, origin);
     const parts = path.split("/");
+    const user = await requireSameUser(request, env, origin, parts[3]);
+    if (!user.ok) return user.response;
     return handleGetUserPendingRequestByCompany(env, parts[3], parts[5], origin);
   }
 
   // User company by ID
   if (path.match(/^\/api\/users\/[^/]+\/company\/[^/]+$/) && method === "GET") {
-    if (!(await verifyAuth(request, env))) return jsonResp({ error: "Unauthorized" }, 401, origin);
     const parts = path.split("/");
+    const user = await requireSameUser(request, env, origin, parts[3]);
+    if (!user.ok) return user.response;
     return handleGetUserCompanyById(env, parts[3], parts[5], origin);
   }
 
-  // Remove user company
+  // Remove user company (leave)
   if (path.match(/^\/api\/users\/[^/]+\/companies\/[^/]+$/) && method === "DELETE") {
-    if (!(await verifyAuth(request, env))) return jsonResp({ error: "Unauthorized" }, 401, origin);
     const parts = path.split("/");
+    const user = await requireSameUser(request, env, origin, parts[3]);
+    if (!user.ok) return user.response;
     return handleRemoveUserCompany(env, parts[3], parts[5], origin);
   }
 
-  // Company users
+  // Company users list
   if (path.match(/^\/api\/companies\/[^/]+\/users$/) && method === "GET") {
-    if (!(await verifyAuth(request, env))) return jsonResp({ error: "Unauthorized" }, 401, origin);
     const id = path.split("/")[3];
+    const auth = await requireCompany(request, env, origin, id, COMPANY_ROLES);
+    if (!auth.ok) return auth.response;
     return handleGetCompanyUsers(env, id, origin);
   }
   if (path.match(/^\/api\/companies\/[^/]+\/users$/) && method === "POST") {
-    if (!(await verifyAuth(request, env))) return jsonResp({ error: "Unauthorized" }, 401, origin);
     const id = path.split("/")[3];
-    return handleAddCompanyUser(request, env, id, origin);
+    const auth = await requireCompany(request, env, origin, id, COMPANY_ROLES);
+    if (!auth.ok) return auth.response;
+    return handleAddCompanyUser(request, env, id, origin, auth.identity);
   }
-  // Direct user company update/delete by userCompanyId
-  if (path.match(/^\/api\/companies\/_user\/[^/]+$/) && method === "PATCH") {
-    if (!(await verifyAuth(request, env))) return jsonResp({ error: "Unauthorized" }, 401, origin);
-    const userCompanyId = path.split("/")[4];
-    return handleUpdateCompanyUser(request, env, userCompanyId, origin);
-  }
-  if (path.match(/^\/api\/companies\/_user\/[^/]+$/) && method === "DELETE") {
-    if (!(await verifyAuth(request, env))) return jsonResp({ error: "Unauthorized" }, 401, origin);
-    const userCompanyId = path.split("/")[4];
-    return handleDeleteCompanyUser(env, userCompanyId, origin);
-  }
-  // Company users update/delete by companyId/userId
-  if (path.match(/^\/api\/companies\/[^/]+\/users\/[^/]+$/) && method === "PATCH") {
-    if (!(await verifyAuth(request, env))) return jsonResp({ error: "Unauthorized" }, 401, origin);
-    const userCompanyId = path.split("/")[5];
-    return handleUpdateCompanyUser(request, env, userCompanyId, origin);
-  }
-  if (path.match(/^\/api\/companies\/[^/]+\/users\/[^/]+$/) && method === "DELETE") {
-    if (!(await verifyAuth(request, env))) return jsonResp({ error: "Unauthorized" }, 401, origin);
-    const userCompanyId = path.split("/")[5];
-    return handleDeleteCompanyUser(env, userCompanyId, origin);
+
+  // User-company updates/deletes (by userCompanyId, or companyId/userId):
+  // `/api/companies/_user/{userCompanyId}` and `/api/companies/{companyId}/users/{userId}`
+  const userCompanyPatch = path.match(/^\/api\/companies\/_user\/[^/]+$/) && method === "PATCH";
+  const userCompanyDelete = path.match(/^\/api\/companies\/_user\/[^/]+$/) && method === "DELETE";
+  const companyUserPatch = path.match(/^\/api\/companies\/[^/]+\/users\/[^/]+$/) && method === "PATCH";
+  const companyUserDelete = path.match(/^\/api\/companies\/[^/]+\/users\/[^/]+$/) && method === "DELETE";
+
+  if (userCompanyPatch || userCompanyDelete || companyUserPatch || companyUserDelete) {
+    const userCompanyId =
+      (userCompanyPatch || userCompanyDelete) ? path.split("/")[4] : path.split("/")[5];
+
+    const target = await getMembershipById(env, userCompanyId);
+    const identity = await requireUser(request, env, origin);
+    if (!identity.ok) return identity.response;
+
+    if (!target) return jsonResp({ error: "Membership not found" }, 404, origin);
+
+    const isSelf = target.user_id === identity.identity.userId;
+    let manager = false;
+    if (!isSelf) {
+      if (identity.identity.isAdmin) {
+        manager = true;
+      } else {
+        const managerAuth = await requireCompany(request, env, origin, target.company_id, COMPANY_ROLES);
+        if (!managerAuth.ok) return managerAuth.response;
+        manager = true;
+      }
+    }
+
+    if (method === "PATCH") {
+      if (isSelf) {
+        return handleUpdateCompanyUser(request, env, origin, target, true, false);
+      }
+      return handleUpdateCompanyUser(request, env, origin, target, false, manager);
+    }
+    return handleDeleteCompanyUser(env, origin, target, manager, isSelf);
   }
 
   // Industries
@@ -336,8 +444,9 @@ export async function routeCompanies(request: Request, env: Env, url: URL, origi
     return handleGetCompanyIndustries(env, id, origin);
   }
   if (path.match(/^\/api\/companies\/[^/]+\/industries$/) && method === "PUT") {
-    if (!(await verifyAuth(request, env))) return jsonResp({ error: "Unauthorized" }, 401, origin);
     const id = path.split("/")[3];
+    const auth = await requireCompany(request, env, origin, id, COMPANY_ROLES);
+    if (!auth.ok) return auth.response;
     return handleSetCompanyIndustries(request, env, id, origin);
   }
 
