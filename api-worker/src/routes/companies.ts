@@ -1,5 +1,8 @@
 import { Env } from "../env";
 import { jsonResp, supabaseGet, supabaseInsert, supabaseUpdate, supabaseDelete } from "../supabase";
+import { COMPANY_WITH_LOGO_SELECT, CompanyWithAsset, resolveCompanyLogo } from "../hydration";
+import { asString, clampInt } from "../validation";
+import { handleGetCompanyDashboardSummary } from "./dashboard";
 import {
   requireUser,
   requireSameUser,
@@ -7,6 +10,7 @@ import {
   getMembership,
   getMembershipById,
   COMPANY_ROLES,
+  isValidCompanyRole,
   Identity,
   Membership,
 } from "../authz";
@@ -14,30 +18,37 @@ import {
 // ── Company Reads (public) ──────────────────────────────────
 
 export async function handleGetCompanyBySlug(env: Env, slug: string, origin: string | null) {
-  const res = await supabaseGet(env, "featured_startups", `slug=eq.${slug}&limit=1`);
+  const res = await supabaseGet(env, "featured_startups", `slug=eq.${slug}&limit=1&select=${encodeURIComponent(COMPANY_WITH_LOGO_SELECT)}`);
   if (!res.ok) return jsonResp({ error: await res.text() }, 400, origin);
-  const data = await res.json() as Record<string, unknown>[];
-  return jsonResp(data[0] || null, 200, origin);
+  const data = await res.json() as CompanyWithAsset[];
+  return jsonResp(data[0] ? resolveCompanyLogo(data[0]) : null, 200, origin);
 }
 
 export async function handleGetCompanyById(env: Env, companyId: string, origin: string | null) {
-  const res = await supabaseGet(env, "featured_startups", `id=eq.${companyId}&limit=1`);
+  const res = await supabaseGet(env, "featured_startups", `id=eq.${companyId}&limit=1&select=${encodeURIComponent(COMPANY_WITH_LOGO_SELECT)}`);
   if (!res.ok) return jsonResp({ error: await res.text() }, 400, origin);
-  const data = await res.json() as Record<string, unknown>[];
-  return jsonResp(data[0] || null, 200, origin);
+  const data = await res.json() as CompanyWithAsset[];
+  return jsonResp(data[0] ? resolveCompanyLogo(data[0]) : null, 200, origin);
 }
 
 export async function handleGetAllCompanies(env: Env, origin: string | null) {
-  const res = await supabaseGet(env, "featured_startups", "order=created_at.desc");
+  const res = await supabaseGet(env, "featured_startups", `order=created_at.desc&select=${encodeURIComponent(COMPANY_WITH_LOGO_SELECT)}`);
   if (!res.ok) return jsonResp({ error: await res.text() }, 400, origin);
-  return jsonResp(await res.json(), 200, origin);
+  const data = await res.json() as CompanyWithAsset[];
+  return jsonResp(data.map(resolveCompanyLogo), 200, origin);
 }
 
 export async function handleSearchCompanies(env: Env, url: URL, origin: string | null) {
-  const q = url.searchParams.get("q") || "";
-  const res = await supabaseGet(env, "featured_startups", `name=ilike.%25${encodeURIComponent(q)}%25&limit=10`);
+  const q = asString(url.searchParams.get("q")) || "";
+  const limit = clampInt(url.searchParams.get("limit"), 10, 1, 50);
+  const res = await supabaseGet(
+    env,
+    "featured_startups",
+    `name=ilike.%25${encodeURIComponent(q)}%25&limit=${limit}&select=${encodeURIComponent(COMPANY_WITH_LOGO_SELECT)}`,
+  );
   if (!res.ok) return jsonResp({ error: await res.text() }, 400, origin);
-  return jsonResp(await res.json(), 200, origin);
+  const data = await res.json() as CompanyWithAsset[];
+  return jsonResp(data.map(resolveCompanyLogo), 200, origin);
 }
 
 export async function handleGetCompanyEvents(env: Env, companyId: string, origin: string | null) {
@@ -185,9 +196,8 @@ export async function handleAddCompanyUser(request: Request, env: Env, companyId
   }
   if (!userId) return jsonResp({ error: "user_id or user_email required" }, 400, origin);
 
-  const allowedRoles = ["creator", "manager", "events_manager", "opportunities_manager", "employee"];
   const role = body.role;
-  if (!allowedRoles.includes(role)) return jsonResp({ error: "Invalid role" }, 400, origin);
+  if (!isValidCompanyRole(role)) return jsonResp({ error: "Invalid role" }, 400, origin);
 
   const status = body.status === "accepted" || body.status === "active" ? body.status : "confirmation_pending";
 
@@ -216,6 +226,10 @@ export async function handleUpdateCompanyUser(
 ) {
   const body = await request.json() as Record<string, unknown>;
   const updates: Record<string, unknown> = { updated_at: new Date().toISOString() };
+
+  if (body.role !== undefined && !isValidCompanyRole(body.role)) {
+    return jsonResp({ error: "Invalid role" }, 400, origin);
+  }
 
   if (isSelf) {
     if (body.role !== undefined) updates.role = body.role;
@@ -292,7 +306,7 @@ export async function routeCompanies(request: Request, env: Env, url: URL, origi
   }
 
   // Company by ID
-  if (path.match(/^\/api\/companies\/[^/]+$/) && method === "GET" && !path.includes("/tier") && !path.includes("/events") && !path.includes("/opportunities") && !path.includes("/users") && !path.includes("/industries")) {
+  if (path.match(/^\/api\/companies\/[^/]+$/) && method === "GET" && !path.includes("/tier") && !path.includes("/events") && !path.includes("/opportunities") && !path.includes("/users") && !path.includes("/industries") && path !== "/api/companies/search") {
     const id = path.split("/")[3];
     return handleGetCompanyById(env, id, origin);
   }
@@ -318,6 +332,14 @@ export async function routeCompanies(request: Request, env: Env, url: URL, origi
   if (path.match(/^\/api\/companies\/[^/]+\/opportunities$/) && method === "GET") {
     const id = path.split("/")[3];
     return handleGetCompanyOpportunities(env, id, origin);
+  }
+
+  // Company dashboard summary
+  if (path.match(/^\/api\/companies\/[^/]+\/dashboard-summary$/) && method === "GET") {
+    const id = path.split("/")[3];
+    const auth = await requireCompany(request, env, origin, id);
+    if (!auth.ok) return auth.response;
+    return handleGetCompanyDashboardSummary(env, id, origin);
   }
 
   // Update company

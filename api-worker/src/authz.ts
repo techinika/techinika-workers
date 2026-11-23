@@ -58,11 +58,32 @@ export async function resolveIdentity(request: Request, env: Env): Promise<Ident
 
 // ── Company membership / permissions ────────────────────────────────────────
 
-export type CompanyRole = "creator" | "manager" | "events_manager" | "opportunities_manager" | "employee";
+export type CompanyRole =
+  | "creator"
+  | "manager"
+  | "events_manager"
+  | "opportunities_manager"
+  | "hiring_manager"
+  | "admin"
+  | "employee";
 
-export const EVENT_ROLES: CompanyRole[] = ["creator", "manager", "events_manager"];
-export const OPPORTUNITY_ROLES: CompanyRole[] = ["creator", "manager", "opportunities_manager"];
-export const COMPANY_ROLES: CompanyRole[] = ["creator", "manager"];
+export const ALL_COMPANY_ROLES: CompanyRole[] = [
+  "creator",
+  "manager",
+  "events_manager",
+  "opportunities_manager",
+  "hiring_manager",
+  "admin",
+  "employee",
+];
+
+export function isValidCompanyRole(value: unknown): value is CompanyRole {
+  return typeof value === "string" && (ALL_COMPANY_ROLES as string[]).includes(value);
+}
+
+export const EVENT_ROLES: CompanyRole[] = ["creator", "manager", "events_manager", "admin"];
+export const OPPORTUNITY_ROLES: CompanyRole[] = ["creator", "manager", "opportunities_manager", "hiring_manager", "admin"];
+export const COMPANY_ROLES: CompanyRole[] = ["creator", "manager", "admin"];
 
 export type Membership = {
   id: string;

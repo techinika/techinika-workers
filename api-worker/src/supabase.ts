@@ -34,6 +34,14 @@ export async function supabaseInsert(env: Env, table: string, body: unknown) {
   });
 }
 
+export async function supabaseInsertBatch(env: Env, table: string, rows: unknown[]) {
+  return fetch(`${env.SUPABASE_URL}/rest/v1/${table}`, {
+    method: "POST",
+    headers: { ...supabaseHeaders(env), Prefer: "return=minimal" },
+    body: JSON.stringify(rows),
+  });
+}
+
 export async function supabaseUpdate(env: Env, table: string, filter: string, body: unknown) {
   return fetch(`${env.SUPABASE_URL}/rest/v1/${table}?${filter}`, {
     method: "PATCH",

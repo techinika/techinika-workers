@@ -1,6 +1,22 @@
 import { Env } from "../env";
 import { jsonResp, supabaseHeaders, supabaseGet, supabaseInsert, supabaseUpdate, supabaseDelete, supabaseCount } from "../supabase";
 import { requireCompany, requireUser, EVENT_ROLES, MembershipOutcome } from "../authz";
+import {
+  resolveCompanyLogo,
+  resolveSpeakerAssets,
+  COMPANY_WITH_LOGO_SELECT,
+  SPEAKER_WITH_ASSETS_SELECT,
+  CompanyWithAsset,
+  SpeakerWithAsset,
+} from "../hydration";
+import {
+  asString,
+  clampInt,
+  isSafeId,
+  normalizeTags,
+  parseDateValue,
+  REGISTRATION_STATUSES,
+} from "../validation";
 
 // ── Event authorization helper ──────────────────────────────
 
@@ -15,6 +31,33 @@ async function authorizeEvent(request: Request, env: Env, origin: string | null,
 
 // ── Events CRUD ─────────────────────────────────────────────
 
+function validateEventDates(
+  body: Record<string, unknown>,
+  existing: Record<string, unknown> | null,
+  origin: string | null,
+): Response | null {
+  const start = parseDateValue("start_date" in body ? body.start_date : existing?.start_date);
+  const end = parseDateValue("end_date" in body ? body.end_date : existing?.end_date);
+  if (start !== null && end !== null && end < start) {
+    return jsonResp({ error: "end_date must be on or after start_date" }, 400, origin);
+  }
+  return null;
+}
+
+function normalizeEventBody(body: Record<string, unknown>): void {
+  if ("tags" in body) body.tags = normalizeTags(body.tags);
+  if ("seo_description" in body && typeof body.seo_description === "string") {
+    body.seo_description = body.seo_description.trim();
+  }
+}
+
+async function getEventDateValues(env: Env, eventId: string): Promise<Record<string, unknown> | null> {
+  const res = await supabaseGet(env, "events", `id=eq.${eventId}&select=start_date,end_date&limit=1`);
+  if (!res.ok) return null;
+  const rows = await res.json() as Record<string, unknown>[];
+  return rows[0] || null;
+}
+
 export async function handleGetEventById(env: Env, eventId: string, origin: string | null) {
   const res = await supabaseGet(env, "events", `id=eq.${eventId}&limit=1`);
   if (!res.ok) return jsonResp({ error: await res.text() }, 400, origin);
@@ -25,6 +68,9 @@ export async function handleGetEventById(env: Env, eventId: string, origin: stri
 export async function handleCreateEvent(request: Request, env: Env, origin: string | null) {
   const body = await request.json() as Record<string, unknown>;
   delete body?.id;
+  const invalid = validateEventDates(body, null, origin);
+  if (invalid) return invalid;
+  normalizeEventBody(body);
   const res = await supabaseInsert(env, "events", body);
   if (!res.ok) return jsonResp({ error: await res.text() }, 400, origin);
   const data = await res.json() as Record<string, unknown>[];
@@ -35,6 +81,10 @@ export async function handleUpdateEvent(request: Request, env: Env, eventId: str
   const body = await request.json() as Record<string, unknown>;
   delete body?.id;
   delete body?.organizer_id;
+  const existing = "start_date" in body || "end_date" in body ? await getEventDateValues(env, eventId) : null;
+  const invalid = validateEventDates(body, existing, origin);
+  if (invalid) return invalid;
+  normalizeEventBody(body);
   const res = await supabaseUpdate(env, "events", `id=eq.${eventId}`, { ...body, updated_at: new Date().toISOString() });
   if (!res.ok) return jsonResp({ error: await res.text() }, 400, origin);
   const data = await res.json() as Record<string, unknown>[];
@@ -83,6 +133,34 @@ export async function handleDeleteEventSchedule(env: Env, scheduleId: string, or
 
 // ── Event Tickets ───────────────────────────────────────────
 
+function numericValue(value: unknown): number | null {
+  if (value === null || value === undefined || value === "") return 0;
+  if (typeof value !== "number" && typeof value !== "string") return null;
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+function validateTicketBody(
+  body: Record<string, unknown>,
+  existing: Record<string, unknown> | null,
+  origin: string | null,
+): Response | null {
+  const start = parseDateValue("sales_start_at" in body ? body.sales_start_at : existing?.sales_start_at);
+  const end = parseDateValue("sales_end_at" in body ? body.sales_end_at : existing?.sales_end_at);
+  if (start !== null && end !== null && end < start) {
+    return jsonResp({ error: "sales_end_at must be on or after sales_start_at" }, 400, origin);
+  }
+  const price = numericValue("price" in body ? body.price : existing?.price);
+  if (price === null || price < 0) {
+    return jsonResp({ error: "price must be a non-negative number" }, 400, origin);
+  }
+  const quantity = numericValue("quantity" in body ? body.quantity : existing?.quantity);
+  if (quantity === null || quantity < 0) {
+    return jsonResp({ error: "quantity must be a non-negative number" }, 400, origin);
+  }
+  return null;
+}
+
 export async function handleGetEventTickets(env: Env, eventId: string, origin: string | null) {
   const res = await supabaseGet(env, "event_tickets", `event_id=eq.${eventId}&order=created_at.asc`);
   if (!res.ok) return jsonResp({ error: await res.text() }, 400, origin);
@@ -92,6 +170,8 @@ export async function handleGetEventTickets(env: Env, eventId: string, origin: s
 export async function handleCreateEventTicket(request: Request, env: Env, eventId: string, origin: string | null) {
   const body = await request.json() as Record<string, unknown>;
   delete body?.id;
+  const invalid = validateTicketBody(body, null, origin);
+  if (invalid) return invalid;
   body.event_id = eventId;
   const res = await supabaseInsert(env, "event_tickets", body);
   if (!res.ok) return jsonResp({ error: await res.text() }, 400, origin);
@@ -99,18 +179,31 @@ export async function handleCreateEventTicket(request: Request, env: Env, eventI
   return jsonResp(data[0], 201, origin);
 }
 
-export async function handleUpdateEventTicket(request: Request, env: Env, ticketId: string, origin: string | null) {
+export async function handleUpdateEventTicket(request: Request, env: Env, ticketId: string, eventId: string, origin: string | null) {
   const body = await request.json() as Record<string, unknown>;
   delete body?.id;
   delete body?.event_id;
-  const res = await supabaseUpdate(env, "event_tickets", `id=eq.${ticketId}`, { ...body, updated_at: new Date().toISOString() });
+  const existingRes = await supabaseGet(
+    env,
+    "event_tickets",
+    `id=eq.${ticketId}&event_id=eq.${eventId}&select=sales_start_at,sales_end_at,price,quantity&limit=1`,
+  );
+  if (!existingRes.ok) return jsonResp({ error: await existingRes.text() }, 400, origin);
+  const existing = await existingRes.json() as Record<string, unknown>[];
+  if (!existing[0]) return jsonResp({ error: "Ticket not found" }, 404, origin);
+  const invalid = validateTicketBody(body, existing[0], origin);
+  if (invalid) return invalid;
+  const res = await supabaseUpdate(env, "event_tickets", `id=eq.${ticketId}&event_id=eq.${eventId}`, {
+    ...body,
+    updated_at: new Date().toISOString(),
+  });
   if (!res.ok) return jsonResp({ error: await res.text() }, 400, origin);
   const data = await res.json() as Record<string, unknown>[];
   return jsonResp(data[0], 200, origin);
 }
 
-export async function handleDeleteEventTicket(env: Env, ticketId: string, origin: string | null) {
-  const res = await supabaseDelete(env, "event_tickets", `id=eq.${ticketId}`);
+export async function handleDeleteEventTicket(env: Env, ticketId: string, eventId: string, origin: string | null) {
+  const res = await supabaseDelete(env, "event_tickets", `id=eq.${ticketId}&event_id=eq.${eventId}`);
   if (!res.ok) return jsonResp({ error: await res.text() }, 400, origin);
   return jsonResp({ success: true }, 200, origin);
 }
@@ -143,6 +236,117 @@ export async function handleUpdateEventRegistration(request: Request, env: Env, 
   return jsonResp(data[0], 200, origin);
 }
 
+export async function handleBulkRegistrationStatus(request: Request, env: Env, eventId: string, origin: string | null) {
+  let body: { registration_ids?: unknown; status?: unknown };
+  try {
+    body = await request.json() as typeof body;
+  } catch {
+    return jsonResp({ error: "Invalid JSON body" }, 400, origin);
+  }
+
+  if (!Array.isArray(body.registration_ids) || body.registration_ids.length === 0 || body.registration_ids.length > 500) {
+    return jsonResp({ error: "registration_ids must contain between 1 and 500 ids" }, 400, origin);
+  }
+  const ids = [...new Set(body.registration_ids)];
+  if (!ids.every(isSafeId)) return jsonResp({ error: "Invalid registration id" }, 400, origin);
+
+  const status = asString(body.status);
+  if (!status || !(REGISTRATION_STATUSES as readonly string[]).includes(status)) {
+    return jsonResp({ error: "Invalid status" }, 400, origin);
+  }
+
+  const checkRes = await supabaseGet(
+    env,
+    "event_registrations",
+    `id=in.(${ids.join(",")})&event_id=eq.${eventId}&select=id`,
+  );
+  if (!checkRes.ok) return jsonResp({ error: await checkRes.text() }, 400, origin);
+  const owned = await checkRes.json() as { id: string }[];
+  if (owned.length !== ids.length) {
+    return jsonResp({ error: "One or more registrations do not belong to this event" }, 404, origin);
+  }
+
+  const res = await supabaseUpdate(
+    env,
+    "event_registrations",
+    `id=in.(${ids.join(",")})&event_id=eq.${eventId}`,
+    { status },
+  );
+  if (!res.ok) return jsonResp({ error: await res.text() }, 400, origin);
+
+  return jsonResp({ updated: ids.length }, 200, origin);
+}
+
+type RegistrationRow = {
+  id: string;
+  status?: string | null;
+  checked_in?: boolean | null;
+  email?: string | null;
+};
+
+export async function handleEventCheckIn(request: Request, env: Env, eventId: string, origin: string | null) {
+  let body: { code?: unknown; registration_id?: unknown; email?: unknown };
+  try {
+    body = await request.json() as typeof body;
+  } catch {
+    return jsonResp({ error: "Invalid JSON body" }, 400, origin);
+  }
+
+  let registrationId = asString(body.registration_id) || "";
+  const code = asString(body.code) || "";
+  if (!registrationId && code) {
+    registrationId = code.replace(/^reg-/i, "");
+  }
+  const email = asString(body.email) || "";
+
+  if (!registrationId && email) {
+    const byEmailRes = await supabaseGet(
+      env,
+      "event_registrations",
+      `event_id=eq.${eventId}&email=ilike.${encodeURIComponent(email)}&order=created_at.desc&limit=1&select=*`,
+    );
+    if (!byEmailRes.ok) return jsonResp({ error: await byEmailRes.text() }, 400, origin);
+    const matches = await byEmailRes.json() as RegistrationRow[];
+    registrationId = matches[0]?.id || "";
+  }
+
+  if (!isSafeId(registrationId)) {
+    return jsonResp({ error: "A valid code, registration_id, or email is required" }, 400, origin);
+  }
+
+  const regRes = await supabaseGet(
+    env,
+    "event_registrations",
+    `id=eq.${registrationId}&event_id=eq.${eventId}&select=*&limit=1`,
+  );
+  if (!regRes.ok) return jsonResp({ error: await regRes.text() }, 400, origin);
+  const registrations = await regRes.json() as RegistrationRow[];
+  const registration = registrations[0];
+  if (!registration) return jsonResp({ error: "Registration not found" }, 404, origin);
+  if (registration.checked_in === true) {
+    return jsonResp({ error: "Already checked in", registration }, 409, origin);
+  }
+
+  const isPending = !registration.status || registration.status === "pending";
+  const updateRes = await supabaseUpdate(
+    env,
+    "event_registrations",
+    `id=eq.${registrationId}&event_id=eq.${eventId}&or=(checked_in.eq.false,checked_in.is.null)`,
+    {
+      checked_in: true,
+      checked_in_at: new Date().toISOString(),
+      ...(isPending ? { status: "confirmed" } : {}),
+    },
+  );
+  if (!updateRes.ok) return jsonResp({ error: await updateRes.text() }, 400, origin);
+  const updated = await updateRes.json() as RegistrationRow[];
+  if (!updated[0]) {
+    return jsonResp({ error: "Already checked in", registration }, 409, origin);
+  }
+
+  return jsonResp(updated[0], 200, origin);
+}
+
 // ── Event Meta Details ──────────────────────────────────────
 
 export async function handleGetEventMetaDetails(env: Env, eventId: string, origin: string | null) {
@@ -168,10 +372,18 @@ export async function handleUpsertEventMetaDetails(request: Request, env: Env, e
 // ── Event Speakers ──────────────────────────────────────────
 
 export async function handleGetEventSpeakers(env: Env, eventId: string, origin: string | null) {
-  const select = "*, speaker:speakers(*, company:featured_startups(*), asset:assets!image_ref(url))";
+  const select = `*, speaker:speakers(${SPEAKER_WITH_ASSETS_SELECT})`;
   const res = await supabaseGet(env, "event_speakers", `event_id=eq.${eventId}&order=speaking_order.asc&select=${encodeURIComponent(select)}`);
   if (!res.ok) return jsonResp({ error: await res.text() }, 400, origin);
-  return jsonResp(await res.json(), 200, origin);
+  const rows = await res.json() as { speaker?: unknown | null }[];
+  return jsonResp(
+    rows.map(row => ({
+      ...row,
+      speaker: row.speaker ? resolveSpeakerAssets(row.speaker as SpeakerWithAsset) : row.speaker,
+    })),
+    200,
+    origin,
+  );
 }
 
 export async function handleAddEventSpeaker(request: Request, env: Env, eventId: string, origin: string | null) {
@@ -184,11 +396,15 @@ export async function handleAddEventSpeaker(request: Request, env: Env, eventId:
   return jsonResp(data[0], 201, origin);
 }
 
-export async function handleGetAllSpeakers(env: Env, origin: string | null) {
-  const select = "*, company:featured_startups(*), asset:assets!image_ref(url)";
-  const res = await supabaseGet(env, "speakers", `order=name&select=${encodeURIComponent(select)}`);
+export async function handleGetAllSpeakers(env: Env, url: URL, origin: string | null) {
+  const q = asString(url.searchParams.get("q")) || "";
+  const limit = clampInt(url.searchParams.get("limit"), 50, 1, 50);
+  let query = `order=name&limit=${limit}&select=${encodeURIComponent(SPEAKER_WITH_ASSETS_SELECT)}`;
+  if (q) query = `name=ilike.%25${encodeURIComponent(q)}%25&${query}`;
+  const res = await supabaseGet(env, "speakers", query);
   if (!res.ok) return jsonResp({ error: await res.text() }, 400, origin);
-  return jsonResp(await res.json(), 200, origin);
+  const data = await res.json() as SpeakerWithAsset[];
+  return jsonResp(data.map(resolveSpeakerAssets), 200, origin);
 }
 
 export async function handleCreateSpeaker(request: Request, env: Env, origin: string | null) {
@@ -218,10 +434,18 @@ export async function handleRemoveEventSpeaker(env: Env, eventId: string, speake
 // ── Event Partners (event_companies) ────────────────────────
 
 export async function handleGetEventPartners(env: Env, eventId: string, origin: string | null) {
-  const select = "*, company:featured_startups(*)";
+  const select = `*, company:featured_startups(${COMPANY_WITH_LOGO_SELECT})`;
   const res = await supabaseGet(env, "event_companies", `event_id=eq.${eventId}&select=${encodeURIComponent(select)}`);
   if (!res.ok) return jsonResp({ error: await res.text() }, 400, origin);
-  return jsonResp(await res.json(), 200, origin);
+  const rows = await res.json() as { company?: unknown | null }[];
+  return jsonResp(
+    rows.map(row => ({
+      ...row,
+      company: row.company ? resolveCompanyLogo(row.company as CompanyWithAsset) : row.company,
+    })),
+    200,
+    origin,
+  );
 }
 
 export async function handleAddEventPartner(request: Request, env: Env, eventId: string, origin: string | null) {
@@ -375,14 +599,14 @@ export async function routeEvents(request: Request, env: Env, url: URL, origin: 
     const auth = await authorizeEvent(request, env, origin, id, EVENT_ROLES);
     if (!auth.ok) return auth.response;
     const ticketId = path.split("/")[5];
-    return handleUpdateEventTicket(request, env, ticketId, origin);
+    return handleUpdateEventTicket(request, env, ticketId, id, origin);
   }
   if (path.match(/^\/api\/events\/[^/]+\/tickets\/[^/]+$/) && method === "DELETE") {
     const id = path.split("/")[3];
     const auth = await authorizeEvent(request, env, origin, id, EVENT_ROLES);
     if (!auth.ok) return auth.response;
     const ticketId = path.split("/")[5];
-    return handleDeleteEventTicket(env, ticketId, origin);
+    return handleDeleteEventTicket(env, ticketId, id, origin);
   }
 
   // Event registrations
@@ -399,12 +623,26 @@ export async function routeEvents(request: Request, env: Env, url: URL, origin: 
     if (!auth.ok) return auth.response;
     return handleCreateEventRegistration(request, env, eventId, origin);
   }
+  if (path.match(/^\/api\/events\/[^/]+\/registrations\/bulk$/) && method === "PATCH") {
+    const id = path.split("/")[3];
+    const auth = await authorizeEvent(request, env, origin, id, EVENT_ROLES);
+    if (!auth.ok) return auth.response;
+    return handleBulkRegistrationStatus(request, env, id, origin);
+  }
   if (path.match(/^\/api\/events\/[^/]+\/registrations\/[^/]+$/) && method === "PATCH") {
     const id = path.split("/")[3];
     const auth = await authorizeEvent(request, env, origin, id, EVENT_ROLES);
     if (!auth.ok) return auth.response;
     const regId = path.split("/")[5];
     return handleUpdateEventRegistration(request, env, regId, origin);
+  }
+
+  // Atomic QR / email check-in
+  if (path.match(/^\/api\/events\/[^/]+\/check-in$/) && method === "POST") {
+    const id = path.split("/")[3];
+    const auth = await authorizeEvent(request, env, origin, id, EVENT_ROLES);
+    if (!auth.ok) return auth.response;
+    return handleEventCheckIn(request, env, id, origin);
   }
 
   // Event meta details
@@ -446,7 +684,7 @@ export async function routeEvents(request: Request, env: Env, url: URL, origin: 
     const speakerId = path.split("/")[3];
     return handleUpdateSpeaker(request, env, speakerId, origin);
   }
-  if (path === "/api/speakers" && method === "GET") return handleGetAllSpeakers(env, origin);
+  if (path === "/api/speakers" && method === "GET") return handleGetAllSpeakers(env, url, origin);
 
   // Event partners
   if (path.match(/^\/api\/events\/[^/]+\/partners$/) && method === "GET") {
