@@ -9,6 +9,7 @@ export async function handleSummary(request: Request, env: Env, origin: string |
 
   try {
     const body = await request.json() as {
+      endpoint?: string;
       content?: string;
       date?: string;
       model?: string;

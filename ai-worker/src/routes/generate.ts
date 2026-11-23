@@ -9,6 +9,7 @@ export async function handleGenerate(request: Request, env: Env, origin: string 
 
   try {
     const body = await request.json() as {
+      endpoint?: string;
       prompt?: string;
       type?: string;
       model?: string;
