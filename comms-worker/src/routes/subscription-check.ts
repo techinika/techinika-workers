@@ -19,6 +19,7 @@ async function fetchCompanies(env: Env): Promise<Company[]> {
         apikey: env.SUPABASE_ANON_KEY,
         Authorization: `Bearer ${env.SUPABASE_SERVICE_KEY}`,
       },
+      signal: AbortSignal.timeout(5000),
     },
   );
   if (!res.ok) return [];
@@ -34,6 +35,7 @@ async function updateCompany(env: Env, companyId: string, updates: Record<string
       Authorization: `Bearer ${env.SUPABASE_SERVICE_KEY}`,
     },
     body: JSON.stringify({ ...updates, updated_at: new Date().toISOString() }),
+    signal: AbortSignal.timeout(5000),
   });
 }
 

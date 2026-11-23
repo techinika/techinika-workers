@@ -1,6 +1,7 @@
 import { Env } from "../env";
 import { verifyAuth } from "../auth";
 import { jsonResp } from "../cors";
+import { validateAttachments } from "../attachment-validation";
 
 export async function handleSendBatch(request: Request, env: Env, origin: string | null): Promise<Response> {
   if (!(await verifyAuth(request, env))) {
@@ -18,7 +19,7 @@ export async function handleSendBatch(request: Request, env: Env, origin: string
       recipientIds?: string[];
       from?: string;
       replyTo?: string;
-      attachments?: { filename: string; content: string; contentType?: string }[];
+      attachments?: unknown;
     };
 
     if (!body.subject || !body.html) {
@@ -33,6 +34,11 @@ export async function handleSendBatch(request: Request, env: Env, origin: string
       );
     }
 
+    const attachments = validateAttachments(body.attachments);
+    if (!attachments.ok) {
+      return jsonResp({ error: attachments.error }, attachments.status, origin);
+    }
+
     const message = {
       kind: "campaign" as const,
       subject: body.subject,
@@ -44,7 +50,7 @@ export async function handleSendBatch(request: Request, env: Env, origin: string
       recipientIds: body.recipientIds,
       from: body.from,
       replyTo: body.replyTo,
-      attachments: body.attachments,
+      attachments: attachments.attachments,
     };
 
     await env.EMAIL_QUEUE.send(message);

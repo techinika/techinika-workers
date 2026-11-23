@@ -10,6 +10,7 @@ export async function verifyAuth(request: Request, env: Env): Promise<boolean> {
     const res = await fetch(`${env.AUTH_URL}/api/auth/status`, {
       method: "GET",
       headers: { Cookie: cookieHeader, Authorization: authHeader },
+      signal: AbortSignal.timeout(5000),
     });
     if (res.ok) {
       const data = await res.json() as { authenticated?: boolean };

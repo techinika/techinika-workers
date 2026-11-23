@@ -1,3 +1,12 @@
+export interface EmailAttachment {
+  filename: string;
+  content: string;
+  contentType?: string;
+  cid?: string;
+  contentId?: string;
+  disposition?: "attachment" | "inline";
+}
+
 export interface EmailMessage {
   kind: "single" | "campaign" | "digest";
   to?: string;
@@ -10,7 +19,7 @@ export interface EmailMessage {
   campaignId?: string;
   recipientIds?: string[];
   replyTo?: string;
-  attachments?: { filename: string; content: string; contentType?: string }[];
+  attachments?: EmailAttachment[];
 }
 
 export interface ProjectConfig {
