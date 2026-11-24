@@ -8,7 +8,7 @@ export interface EmailAttachment {
 }
 
 export interface EmailMessage {
-  kind: "single" | "campaign" | "digest";
+  kind: "single" | "campaign";
   to?: string;
   toList?: string[];
   from?: string;
@@ -17,7 +17,6 @@ export interface EmailMessage {
   text?: string;
   project?: "cms" | "shared";
   campaignId?: string;
-  recipientIds?: string[];
   replyTo?: string;
   attachments?: EmailAttachment[];
 }

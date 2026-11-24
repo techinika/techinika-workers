@@ -3,7 +3,7 @@ import { verifyAuth } from "../auth";
 import { jsonResp } from "../cors";
 import { buildApplicantUpdateEmail } from "../email-templates";
 import { MAX_SES_MESSAGE_BYTES, validateAttachments } from "../attachment-validation";
-import { SesError, estimateSesApiBytes, sesSend } from "../ses";
+import { estimateSesApiBytes, sesErrorStatus, sesErrorMessage, sesSend } from "../ses";
 
 type SendEmailBody = {
   toEmail?: string;
@@ -17,20 +17,6 @@ type SendEmailBody = {
   replyTo?: string;
   attachments?: unknown;
 };
-
-function providerErrorStatus(error: unknown): number {
-  if (error instanceof Error && error.name === "TimeoutError") return 504;
-  if (error instanceof SesError) {
-    if (/MessageSize|MessageRejected|InvalidParameter|MailFrom|Sender|Address|Domain/i.test(error.code)) return 422;
-    if (/Throttling|TooManyRequests|ServiceUnavailable|InternalFailure|LimitExceeded/i.test(error.code)) return 503;
-  }
-  return 502;
-}
-
-function providerErrorMessage(error: unknown): string {
-  if (error instanceof Error && error.message) return error.message;
-  return "Failed to send email";
-}
 
 export async function handleSendEmail(request: Request, env: Env, origin: string | null): Promise<Response> {
   if (!(await verifyAuth(request, env))) {
@@ -91,6 +77,6 @@ export async function handleSendEmail(request: Request, env: Env, origin: string
     return jsonResp({ success: true, messageId }, 200, origin);
   } catch (error) {
     console.error("Email send error:", error);
-    return jsonResp({ error: providerErrorMessage(error) }, providerErrorStatus(error), origin);
+    return jsonResp({ error: sesErrorMessage(error) }, sesErrorStatus(error), origin);
   }
 }

@@ -69,19 +69,6 @@ export async function getRecipientCounts(
   return { pending, sent, failed };
 }
 
-export async function unsubscribeSubscriber(cfg: ProjectConfig, email: string): Promise<void> {
-  await fetch(`${cfg.supabaseUrl}/rest/v1/subscribers?email=eq.${email}`, {
-    method: "PATCH",
-    headers: {
-      "Content-Type": "application/json",
-      apikey: cfg.supabaseAnonKey,
-      Authorization: `Bearer ${cfg.supabaseServiceKey}`,
-      Prefer: "return=minimal",
-    },
-    body: JSON.stringify({ subscribed: false }),
-  });
-}
-
 export async function updateCampaignStats(
   cfg: ProjectConfig,
   campaignId: string,

@@ -40,6 +40,20 @@ export class SesError extends Error {
   }
 }
 
+export function sesErrorStatus(error: unknown): number {
+  if (error instanceof Error && error.name === "TimeoutError") return 504;
+  if (error instanceof SesError) {
+    if (/MessageSize|MessageRejected|InvalidParameter|MailFrom|Sender|Address|Domain/i.test(error.code)) return 422;
+    if (/Throttling|TooManyRequests|ServiceUnavailable|InternalFailure|LimitExceeded/i.test(error.code)) return 503;
+  }
+  return 502;
+}
+
+export function sesErrorMessage(error: unknown): string {
+  if (error instanceof Error && error.message) return error.message;
+  return "Failed to send email";
+}
+
 const B64_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 const REQUEST_TIMEOUT_MS = 10_000;
 

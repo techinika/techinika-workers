@@ -107,8 +107,3 @@ export function validateAttachments(value: unknown): AttachmentValidationResult 
 
   return { ok: true, attachments, encodedBytes, headerBytes };
 }
-
-export function isQueueSizeError(error: unknown): boolean {
-  const text = error instanceof Error ? `${error.name} ${error.message}` : String(error);
-  return /10204|MessageSizeOutOfBounds|message.*(?:too large|size)|payload.*(?:too large|size)|size.*limit/i.test(text);
-}

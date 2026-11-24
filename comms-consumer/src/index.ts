@@ -9,7 +9,6 @@ import {
   markRecipientFailed,
   getRecipientCounts,
   updateCampaignStats,
-  unsubscribeSubscriber,
 } from "./supabase";
 
 const DEFAULT_UNSUBSCRIBE_URL = "https://techinika.com/unsubscribe";
@@ -32,18 +31,6 @@ function payload(env: Env, msg: EmailMessage, to: string): SesPayload {
 async function handleSingle(env: Env, msg: EmailMessage): Promise<void> {
   if (!msg.to) throw new Error("single email missing to");
   await sesSend(env, payload(env, msg, msg.to));
-}
-
-async function handleDigest(env: Env, msg: EmailMessage): Promise<void> {
-  if (!msg.toList?.length) throw new Error("digest email missing toList");
-  const payloads = msg.toList.map((to) => payload(env, msg, to));
-  const results = await sesBatch(env, payloads);
-
-  const cfg = resolveProject(env, msg.project || "shared");
-  const failedEmails = msg.toList.filter((_, i) => results[i]?.error);
-  if (cfg && failedEmails.length > 0) {
-    await Promise.all(failedEmails.map((email) => unsubscribeSubscriber(cfg, email)));
-  }
 }
 
 async function handleCampaign(env: Env, msg: EmailMessage): Promise<void> {
@@ -96,9 +83,6 @@ export default {
         switch (msg.kind) {
           case "single":
             await handleSingle(env, msg);
-            break;
-          case "digest":
-            await handleDigest(env, msg);
             break;
           case "campaign":
             await handleCampaign(env, msg);

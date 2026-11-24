@@ -1,63 +1,103 @@
 import { Env } from "../env";
 import { verifyAuth } from "../auth";
 import { jsonResp } from "../cors";
-import { validateAttachments } from "../attachment-validation";
+import { MAX_SES_MESSAGE_BYTES, validateAttachments } from "../attachment-validation";
+import { estimateSesApiBytes, sesBatch, sesErrorStatus, sesErrorMessage } from "../ses";
+
+type SendBatchBody = {
+  subject?: string;
+  html?: string;
+  text?: string;
+  toList?: unknown;
+  project?: "cms" | "shared";
+  campaignId?: string;
+  from?: string;
+  replyTo?: string;
+  attachments?: unknown;
+};
+
+function cleanRecipients(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  const recipients = value
+    .filter((item): item is string => typeof item === "string" && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(item.trim()))
+    .map((item) => item.trim());
+  return [...new Set(recipients)];
+}
 
 export async function handleSendBatch(request: Request, env: Env, origin: string | null): Promise<Response> {
   if (!(await verifyAuth(request, env))) {
     return jsonResp({ error: "Unauthorized" }, 401, origin);
   }
 
+  let body: SendBatchBody;
   try {
-    const body = await request.json() as {
-      subject?: string;
-      html?: string;
-      text?: string;
-      toList?: string[];
-      project?: "cms" | "shared";
-      campaignId?: string;
-      recipientIds?: string[];
-      from?: string;
-      replyTo?: string;
-      attachments?: unknown;
-    };
+    body = await request.json() as SendBatchBody;
+  } catch {
+    return jsonResp({ error: "Invalid JSON body" }, 400, origin);
+  }
 
-    if (!body.subject || !body.html) {
-      return jsonResp({ error: "Missing required fields: subject, html" }, 400, origin);
+  if (!body.subject || !body.html) {
+    return jsonResp({ error: "Missing required fields: subject, html" }, 400, origin);
+  }
+
+  const attachments = validateAttachments(body.attachments);
+  if (!attachments.ok) {
+    return jsonResp({ error: attachments.error }, attachments.status, origin);
+  }
+
+  const shared = {
+    subject: body.subject,
+    html: body.html,
+    from: body.from || env.EMAIL_FROM || "Techinika <no-reply@techinika.com>",
+    ...(body.text ? { text: body.text } : {}),
+    ...(body.replyTo ? { replyTo: body.replyTo } : {}),
+    ...(attachments.attachments ? { attachments: attachments.attachments } : {}),
+  };
+
+  if (body.campaignId) {
+    try {
+      await env.EMAIL_QUEUE.send({
+        kind: "campaign",
+        ...shared,
+        project: body.project || "shared",
+        campaignId: body.campaignId,
+      });
+      return jsonResp({ success: true, queued: true }, 200, origin);
+    } catch (error) {
+      console.error("Batch enqueue error:", error);
+      return jsonResp({ error: "Failed to queue batch" }, 500, origin);
     }
+  }
 
-    if (!body.toList?.length && !body.campaignId) {
+  const toList = cleanRecipients(body.toList);
+  if (toList.length === 0) {
+    return jsonResp({ error: "Missing recipients: provide a valid toList" }, 400, origin);
+  }
+
+  const { replyTo, ...sharedWithoutReplyTo } = shared;
+  const base = {
+    ...sharedWithoutReplyTo,
+    ...(replyTo ? { reply_to: replyTo } : {}),
+  };
+
+  try {
+    if (estimateSesApiBytes({ ...base, to: toList[0] }) > MAX_SES_MESSAGE_BYTES) {
       return jsonResp(
-        { error: "Missing recipients: provide toList or campaignId" },
-        400,
+        { error: "Email exceeds the 10MB provider size limit. Reduce attachment size or send a download link." },
+        413,
         origin,
       );
     }
 
-    const attachments = validateAttachments(body.attachments);
-    if (!attachments.ok) {
-      return jsonResp({ error: attachments.error }, attachments.status, origin);
+    const results = await sesBatch(env, toList.map((to) => ({ ...base, to })));
+    const failed = results.find((result) => result.error);
+    if (failed) {
+      return jsonResp({ error: failed.error?.message || "Batch email send failed" }, 502, origin);
     }
 
-    const message = {
-      kind: "campaign" as const,
-      subject: body.subject,
-      html: body.html,
-      text: body.text,
-      toList: body.toList,
-      project: body.project || "shared",
-      campaignId: body.campaignId,
-      recipientIds: body.recipientIds,
-      from: body.from,
-      replyTo: body.replyTo,
-      attachments: attachments.attachments,
-    };
-
-    await env.EMAIL_QUEUE.send(message);
-
-    return jsonResp({ success: true, queued: true }, 200, origin);
+    return jsonResp({ success: true, messageId: results[0]?.id || "" }, 200, origin);
   } catch (error) {
-    console.error("Batch enqueue error:", error);
-    return jsonResp({ error: "Failed to queue batch" }, 500, origin);
+    console.error("Batch send error:", error);
+    return jsonResp({ error: sesErrorMessage(error) }, sesErrorStatus(error), origin);
   }
 }
