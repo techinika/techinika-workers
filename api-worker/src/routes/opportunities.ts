@@ -15,6 +15,7 @@ import {
   clampInt,
   isSafeId,
   isValidApplicationLink,
+  normalizeCompanyContactFields,
   normalizeOpportunityStatus,
   normalizeTags,
   parseDateValue,
@@ -376,6 +377,8 @@ export async function handleUpdateApplicationFeedback(request: Request, env: Env
 
 export async function handleUpdateCompanyTier(request: Request, env: Env, companyId: string, origin: string | null) {
   const body = await request.json() as Record<string, unknown>;
+  const invalid = normalizeCompanyContactFields(body);
+  if (invalid) return jsonResp({ error: invalid }, 400, origin);
   const res = await supabaseUpdate(env, "featured_startups", `id=eq.${companyId}`, { ...body, updated_at: new Date().toISOString() });
   if (!res.ok) return jsonResp({ error: await res.text() }, 400, origin);
   return jsonResp({ success: true }, 200, origin);

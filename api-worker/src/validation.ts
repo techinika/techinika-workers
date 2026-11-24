@@ -37,6 +37,49 @@ export function parseDateValue(value: unknown): number | null {
   return Number.isFinite(timestamp) ? timestamp : null;
 }
 
+export function normalizeEmailList(value: unknown): { ok: true; emails: string[] } | { ok: false; error: string } {
+  const values = Array.isArray(value)
+    ? value
+    : typeof value === "string"
+      ? value.split(",")
+      : null;
+  if (!values) return { ok: false, error: "organizer_emails must be an array of email addresses" };
+
+  const emails: string[] = [];
+  for (const entry of values) {
+    if (typeof entry !== "string") return { ok: false, error: "organizer_emails must contain only email addresses" };
+    const email = entry.trim().toLowerCase();
+    if (!email) continue;
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return { ok: false, error: `Invalid email address: ${email}` };
+    if (!emails.includes(email)) emails.push(email);
+  }
+  return { ok: true, emails };
+}
+
+function normalizeOptionalText(value: unknown): { ok: true; value: string | null } | { ok: false; error: string } {
+  if (value === null || value === undefined || value === "") return { ok: true, value: null };
+  const text = asString(value);
+  if (!text) return { ok: false, error: "Invalid text value" };
+  return { ok: true, value: text };
+}
+
+export function normalizeCompanyContactFields(body: Record<string, unknown>): string | null {
+  for (const field of ["momo_pay_code", "momo_pay_name"] as const) {
+    if (!(field in body)) continue;
+    const normalized = normalizeOptionalText(body[field]);
+    if (!normalized.ok) return `Invalid ${field}`;
+    body[field] = normalized.value;
+  }
+
+  if ("organizer_emails" in body) {
+    const normalized = normalizeEmailList(body.organizer_emails);
+    if (!normalized.ok) return normalized.error;
+    body.organizer_emails = normalized.emails;
+  }
+
+  return null;
+}
+
 export function normalizeTags(value: unknown): string[] | string | null {
   if (Array.isArray(value)) {
     return value.filter((tag): tag is string => typeof tag === "string").map(tag => tag.trim()).filter(Boolean);

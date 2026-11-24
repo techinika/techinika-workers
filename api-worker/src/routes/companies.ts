@@ -1,7 +1,7 @@
 import { Env } from "../env";
 import { jsonResp, supabaseGet, supabaseInsert, supabaseUpdate, supabaseDelete } from "../supabase";
 import { COMPANY_WITH_LOGO_SELECT, CompanyWithAsset, resolveCompanyLogo } from "../hydration";
-import { asString, clampInt } from "../validation";
+import { asString, clampInt, normalizeCompanyContactFields } from "../validation";
 import { handleGetCompanyDashboardSummary } from "./dashboard";
 import {
   requireUser,
@@ -68,6 +68,8 @@ export async function handleGetCompanyOpportunities(env: Env, companyId: string,
 export async function handleCreateCompany(request: Request, env: Env, origin: string | null, identity: Identity) {
   const body = await request.json() as Record<string, unknown>;
   delete body?.id;
+  const invalid = normalizeCompanyContactFields(body);
+  if (invalid) return jsonResp({ error: invalid }, 400, origin);
   const res = await supabaseInsert(env, "featured_startups", body);
   if (!res.ok) return jsonResp({ error: await res.text() }, 400, origin);
   const data = await res.json() as Record<string, unknown>[];
@@ -92,6 +94,8 @@ export async function handleUpdateCompany(request: Request, env: Env, companyId:
   const body = await request.json() as Record<string, unknown>;
   delete body?.id;
   delete body?.slug;
+  const invalid = normalizeCompanyContactFields(body);
+  if (invalid) return jsonResp({ error: invalid }, 400, origin);
   const res = await supabaseUpdate(env, "featured_startups", `id=eq.${companyId}`, { ...body, updated_at: new Date().toISOString() });
   if (!res.ok) return jsonResp({ error: await res.text() }, 400, origin);
   const data = await res.json() as Record<string, unknown>[];

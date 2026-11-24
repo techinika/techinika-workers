@@ -13,6 +13,7 @@ import {
   asString,
   clampInt,
   isSafeId,
+  normalizeEmailList,
   normalizeTags,
   parseDateValue,
   REGISTRATION_STATUSES,
@@ -44,11 +45,17 @@ function validateEventDates(
   return null;
 }
 
-function normalizeEventBody(body: Record<string, unknown>): void {
+function normalizeEventBody(body: Record<string, unknown>, origin: string | null): Response | null {
   if ("tags" in body) body.tags = normalizeTags(body.tags);
   if ("seo_description" in body && typeof body.seo_description === "string") {
     body.seo_description = body.seo_description.trim();
   }
+  if ("organizer_emails" in body) {
+    const normalized = normalizeEmailList(body.organizer_emails);
+    if (!normalized.ok) return jsonResp({ error: normalized.error }, 400, origin);
+    body.organizer_emails = normalized.emails;
+  }
+  return null;
 }
 
 async function getEventDateValues(env: Env, eventId: string): Promise<Record<string, unknown> | null> {
@@ -70,7 +77,8 @@ export async function handleCreateEvent(request: Request, env: Env, origin: stri
   delete body?.id;
   const invalid = validateEventDates(body, null, origin);
   if (invalid) return invalid;
-  normalizeEventBody(body);
+  const invalidBody = normalizeEventBody(body, origin);
+  if (invalidBody) return invalidBody;
   const res = await supabaseInsert(env, "events", body);
   if (!res.ok) return jsonResp({ error: await res.text() }, 400, origin);
   const data = await res.json() as Record<string, unknown>[];
@@ -84,7 +92,8 @@ export async function handleUpdateEvent(request: Request, env: Env, eventId: str
   const existing = "start_date" in body || "end_date" in body ? await getEventDateValues(env, eventId) : null;
   const invalid = validateEventDates(body, existing, origin);
   if (invalid) return invalid;
-  normalizeEventBody(body);
+  const invalidBody = normalizeEventBody(body, origin);
+  if (invalidBody) return invalidBody;
   const res = await supabaseUpdate(env, "events", `id=eq.${eventId}`, { ...body, updated_at: new Date().toISOString() });
   if (!res.ok) return jsonResp({ error: await res.text() }, 400, origin);
   const data = await res.json() as Record<string, unknown>[];
@@ -210,6 +219,20 @@ export async function handleDeleteEventTicket(env: Env, ticketId: string, eventI
 
 // ── Event Registrations ─────────────────────────────────────
 
+const SERVER_REGISTRATION_FIELDS = [
+  "checked_in_at",
+  "confirmation_email_sent_at",
+  "attendee_email",
+  "attendee_name",
+  "ticket_name",
+  "unit_price",
+  "currency",
+] as const;
+
+function stripServerRegistrationFields(body: Record<string, unknown>): void {
+  for (const field of SERVER_REGISTRATION_FIELDS) delete body[field];
+}
+
 export async function handleGetEventRegistrations(env: Env, eventId: string, origin: string | null) {
   const res = await supabaseGet(env, "event_registrations", `event_id=eq.${eventId}&order=created_at.desc&select=*,ticket:event_tickets(*)`);
   if (!res.ok) return jsonResp({ error: await res.text() }, 400, origin);
@@ -219,6 +242,7 @@ export async function handleGetEventRegistrations(env: Env, eventId: string, ori
 export async function handleCreateEventRegistration(request: Request, env: Env, eventId: string, origin: string | null) {
   const body = await request.json() as Record<string, unknown>;
   delete body?.id;
+  stripServerRegistrationFields(body);
   body.event_id = eventId;
   const res = await supabaseInsert(env, "event_registrations", body);
   if (!res.ok) return jsonResp({ error: await res.text() }, 400, origin);
@@ -230,6 +254,10 @@ export async function handleUpdateEventRegistration(request: Request, env: Env, 
   const body = await request.json() as Record<string, unknown>;
   delete body?.id;
   delete body?.event_id;
+  const checkedIn = body.checked_in;
+  stripServerRegistrationFields(body);
+  if (checkedIn === true) body.checked_in_at = new Date().toISOString();
+  else if (checkedIn === false) body.checked_in_at = null;
   const res = await supabaseUpdate(env, "event_registrations", `id=eq.${regId}`, body);
   if (!res.ok) return jsonResp({ error: await res.text() }, 400, origin);
   const data = await res.json() as Record<string, unknown>[];
