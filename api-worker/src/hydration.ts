@@ -11,9 +11,11 @@ export type SpeakerWithAsset = {
   company?: CompanyWithAsset | null;
 };
 
-export const COMPANY_WITH_LOGO_SELECT = "*, asset:assets!image_ref(url)";
+export const COMPANY_CONTACT_FIELDS = "momo_pay_code,momo_pay_name,organizer_emails";
+export const COMPANY_WITH_LOGO_SELECT = `*,${COMPANY_CONTACT_FIELDS},asset:assets!image_ref(url)`;
 export const SPEAKER_WITH_ASSETS_SELECT =
-  "*, company:featured_startups(*, asset:assets!image_ref(url)), asset:assets!image_ref(url)";
+  `*,company:featured_startups(${COMPANY_WITH_LOGO_SELECT}),asset:assets!image_ref(url)`;
+export const EVENT_SELECT = "*,organizer_emails";
 
 function firstAsset(asset: AssetRef | AssetRef[]): AssetRef {
   return Array.isArray(asset) ? asset[0] : asset;

@@ -1,5 +1,10 @@
 import { Env } from "./env";
 
+export function verifyWorkerApiKey(request: Request, env: Env): boolean {
+  const apiKey = request.headers.get("X-API-Key");
+  return !!env.WORKER_API_KEY && apiKey === env.WORKER_API_KEY;
+}
+
 export async function verifyAuth(request: Request, env: Env): Promise<boolean> {
   const apiKey = request.headers.get("X-API-Key");
   if (apiKey && apiKey === env.WORKER_API_KEY) return true;

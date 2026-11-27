@@ -1,5 +1,5 @@
 import { Env } from "../env";
-import { verifyAuth } from "../auth";
+import { verifyWorkerApiKey } from "../auth";
 import { jsonResp } from "../cors";
 import { buildApplicantUpdateEmail } from "../email-templates";
 import { MAX_RESEND_MESSAGE_BYTES, validateAttachments } from "../attachment-validation";
@@ -58,7 +58,7 @@ async function parseJsonBody<T>(request: Request): Promise<ParsedBody<T>> {
 }
 
 export async function handleSendEmail(request: Request, env: Env, origin: string | null): Promise<Response> {
-  if (!(await verifyAuth(request, env))) {
+  if (!verifyWorkerApiKey(request, env)) {
     return jsonResp({ error: "Unauthorized" }, 401, origin);
   }
 

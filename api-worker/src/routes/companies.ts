@@ -1,6 +1,6 @@
 import { Env } from "../env";
 import { jsonResp, supabaseGet, supabaseInsert, supabaseUpdate, supabaseDelete } from "../supabase";
-import { COMPANY_WITH_LOGO_SELECT, CompanyWithAsset, resolveCompanyLogo } from "../hydration";
+import { COMPANY_CONTACT_FIELDS, COMPANY_WITH_LOGO_SELECT, EVENT_SELECT, CompanyWithAsset, resolveCompanyLogo } from "../hydration";
 import { asString, clampInt, normalizeCompanyContactFields } from "../validation";
 import { handleGetCompanyDashboardSummary } from "./dashboard";
 import {
@@ -52,7 +52,7 @@ export async function handleSearchCompanies(env: Env, url: URL, origin: string |
 }
 
 export async function handleGetCompanyEvents(env: Env, companyId: string, origin: string | null) {
-  const res = await supabaseGet(env, "events", `organizer_id=eq.${companyId}&order=start_date.asc`);
+  const res = await supabaseGet(env, "events", `organizer_id=eq.${companyId}&order=start_date.asc&select=${encodeURIComponent(EVENT_SELECT)}`);
   if (!res.ok) return jsonResp({ error: await res.text() }, 400, origin);
   return jsonResp(await res.json(), 200, origin);
 }
@@ -121,7 +121,7 @@ export async function handleClaimCompany(request: Request, env: Env, origin: str
   if (existing) return jsonResp({ error: "You already have a request or membership for this company" }, 409, origin);
 
   // Company must exist and not already be claimed by someone else.
-  const companyRes = await supabaseGet(env, "featured_startups", `id=eq.${body.company_id}&select=id,claimed&limit=1`);
+  const companyRes = await supabaseGet(env, "featured_startups", `id=eq.${body.company_id}&select=id,claimed,${COMPANY_CONTACT_FIELDS}&limit=1`);
   if (!companyRes.ok) return jsonResp({ error: await companyRes.text() }, 400, origin);
   const companies = await companyRes.json() as { id: string; claimed?: boolean | null }[];
   const company = companies[0];
@@ -144,14 +144,14 @@ export async function handleClaimCompany(request: Request, env: Env, origin: str
 // ── User Company Reads ───────────────────────────────────────
 
 export async function handleGetUserCompanies(env: Env, userId: string, origin: string | null) {
-  const select = "*, company:featured_startups(*)";
+  const select = `*,company:featured_startups(${COMPANY_WITH_LOGO_SELECT})`;
   const res = await supabaseGet(env, "user_company", `user_id=eq.${userId}&select=${encodeURIComponent(select)}`);
   if (!res.ok) return jsonResp({ error: await res.text() }, 400, origin);
   return jsonResp(await res.json(), 200, origin);
 }
 
 export async function handleGetUserPendingRequests(env: Env, userId: string, origin: string | null) {
-  const select = "*, company:featured_startups(*)";
+  const select = `*,company:featured_startups(${COMPANY_WITH_LOGO_SELECT})`;
   const res = await supabaseGet(env, "user_company", `user_id=eq.${userId}&status=eq.confirmation_pending&select=${encodeURIComponent(select)}`);
   if (!res.ok) return jsonResp({ error: await res.text() }, 400, origin);
   return jsonResp(await res.json(), 200, origin);
@@ -165,7 +165,7 @@ export async function handleGetUserPendingRequestByCompany(env: Env, userId: str
 }
 
 export async function handleGetUserCompanyById(env: Env, userId: string, companyId: string, origin: string | null) {
-  const select = "*, company:featured_startups(*)";
+  const select = `*,company:featured_startups(${COMPANY_WITH_LOGO_SELECT})`;
   const res = await supabaseGet(env, "user_company", `user_id=eq.${userId}&company_id=eq.${companyId}&select=${encodeURIComponent(select)}&limit=1`);
   if (!res.ok) return jsonResp({ error: await res.text() }, 400, origin);
   const data = await res.json() as Record<string, unknown>[];
@@ -190,15 +190,13 @@ export async function handleGetCompanyUsers(env: Env, companyId: string, origin:
 export async function handleAddCompanyUser(request: Request, env: Env, companyId: string, origin: string | null, identity: Identity) {
   const body = await request.json() as { user_email?: string; user_id?: string; role: string; status?: string; added_by?: string };
 
-  let userId = body.user_id;
-  if (!userId && body.user_email) {
-    const userRes = await supabaseGet(env, "authors", `email=eq.${body.user_email}&select=id&limit=1`);
-    if (!userRes.ok) return jsonResp({ error: await userRes.text() }, 400, origin);
-    const users = await userRes.json() as { id: string }[];
-    if (!users[0]) return jsonResp({ error: "User not found with this email" }, 404, origin);
-    userId = users[0].id;
+  const userId = body.user_id;
+  if (!userId) {
+    if (body.user_email) {
+      return jsonResp({ error: "user_email lookup requires the authors email migration; provide user_id" }, 400, origin);
+    }
+    return jsonResp({ error: "user_id is required" }, 400, origin);
   }
-  if (!userId) return jsonResp({ error: "user_id or user_email required" }, 400, origin);
 
   const role = body.role;
   if (!isValidCompanyRole(role)) return jsonResp({ error: "Invalid role" }, 400, origin);

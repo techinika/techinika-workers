@@ -6,6 +6,7 @@ import {
   resolveSpeakerAssets,
   COMPANY_WITH_LOGO_SELECT,
   SPEAKER_WITH_ASSETS_SELECT,
+  EVENT_SELECT,
   CompanyWithAsset,
   SpeakerWithAsset,
 } from "../hydration";
@@ -22,7 +23,7 @@ import {
 // ── Event authorization helper ──────────────────────────────
 
 async function authorizeEvent(request: Request, env: Env, origin: string | null, eventId: string, roles = EVENT_ROLES): Promise<MembershipOutcome> {
-  const eventRes = await supabaseGet(env, "events", `id=eq.${eventId}&select=organizer_id&limit=1`);
+  const eventRes = await supabaseGet(env, "events", `id=eq.${eventId}&select=organizer_id,organizer_emails&limit=1`);
   if (!eventRes.ok) return { ok: false, response: jsonResp({ error: "Event not found" }, 404, origin) };
   const events = await eventRes.json() as { organizer_id?: string }[];
   const organizerId = events[0]?.organizer_id;
@@ -59,14 +60,14 @@ function normalizeEventBody(body: Record<string, unknown>, origin: string | null
 }
 
 async function getEventDateValues(env: Env, eventId: string): Promise<Record<string, unknown> | null> {
-  const res = await supabaseGet(env, "events", `id=eq.${eventId}&select=start_date,end_date&limit=1`);
+  const res = await supabaseGet(env, "events", `id=eq.${eventId}&select=start_date,end_date,organizer_emails&limit=1`);
   if (!res.ok) return null;
   const rows = await res.json() as Record<string, unknown>[];
   return rows[0] || null;
 }
 
 export async function handleGetEventById(env: Env, eventId: string, origin: string | null) {
-  const res = await supabaseGet(env, "events", `id=eq.${eventId}&limit=1`);
+  const res = await supabaseGet(env, "events", `id=eq.${eventId}&limit=1&select=${encodeURIComponent(EVENT_SELECT)}`);
   if (!res.ok) return jsonResp({ error: await res.text() }, 400, origin);
   const data = await res.json() as Record<string, unknown>[];
   return jsonResp(data[0] || null, 200, origin);
@@ -539,7 +540,7 @@ export async function handleGetEventFinancials(env: Env, eventId: string, origin
 // ── Event Stats ─────────────────────────────────────────────
 
 export async function handleGetEventStats(env: Env, eventId: string, origin: string | null) {
-  const eventRes = await supabaseGet(env, "events", `id=eq.${eventId}&select=views`);
+  const eventRes = await supabaseGet(env, "events", `id=eq.${eventId}&select=views,organizer_emails`);
   if (!eventRes.ok) return jsonResp({ error: await eventRes.text() }, 400, origin);
   const events = await eventRes.json() as { views: number }[];
 

@@ -409,7 +409,7 @@ export async function handleIncrementLinkClicks(env: Env, oppId: string, origin:
 // ── Company Tier Info ───────────────────────────────────────
 
 export async function handleGetCompanyTierInfo(env: Env, companyId: string, origin: string | null) {
-  const res = await supabaseGet(env, "featured_startups", `id=eq.${companyId}&select=opportunity_tier,opportunity_listings_used,opportunity_listings_purchased,subscription_started_at,subscription_expires_at`);
+  const res = await supabaseGet(env, "featured_startups", `id=eq.${companyId}&select=opportunity_tier,opportunity_listings_used,opportunity_listings_purchased,subscription_started_at,subscription_expires_at,momo_pay_code,momo_pay_name,organizer_emails`);
   if (!res.ok) return jsonResp({ error: await res.text() }, 400, origin);
   const data = await res.json() as Record<string, unknown>[];
   return jsonResp(data[0] || null, 200, origin);

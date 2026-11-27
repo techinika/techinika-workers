@@ -13,7 +13,7 @@ interface Company {
 
 async function fetchCompanies(env: Env): Promise<Company[]> {
   const res = await fetch(
-    `${env.SUPABASE_URL}/rest/v1/featured_startups?select=id,name,email,slug,opportunity_tier,subscription_expires_at`,
+    `${env.SUPABASE_URL}/rest/v1/featured_startups?select=id,name,email,slug,opportunity_tier,subscription_expires_at,momo_pay_code,momo_pay_name,organizer_emails`,
     {
       headers: {
         apikey: env.SUPABASE_ANON_KEY,

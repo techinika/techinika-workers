@@ -53,7 +53,7 @@ export async function handleGetCompanyDashboardSummary(env: Env, companyId: stri
 
   try {
     const [eventsRes, opportunitiesRes] = await Promise.all([
-      supabaseGet(env, "events", `organizer_id=eq.${companyId}&select=id,title&order=start_date.desc&limit=200`),
+      supabaseGet(env, "events", `organizer_id=eq.${companyId}&select=id,title,organizer_emails&order=start_date.desc&limit=200`),
       supabaseGet(env, "opportunities", `company_id=eq.${companyId}&select=id,title&order=created_at.desc&limit=200`),
     ]);
     if (!eventsRes.ok) throw new Error(await eventsRes.text());

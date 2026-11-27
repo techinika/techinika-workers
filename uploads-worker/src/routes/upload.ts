@@ -3,11 +3,66 @@ import { jsonResp } from "../cors";
 import { verifyApiKey } from "../auth";
 import { optimizeLossless } from "../optimize";
 
+const MAX_DOCUMENT_BYTES = 5 * 1024 * 1024;
+
+const DOCUMENT_MIME_TYPES: Record<string, string[]> = {
+  pdf: ["application/pdf"],
+  doc: ["application/msword", "application/vnd.ms-word"],
+  docx: ["application/vnd.openxmlformats-officedocument.wordprocessingml.document"],
+};
+
+type ValidationResult = { ok: true } | { ok: false; status: number; error: string };
+type FolderResult = { ok: true; folder?: string } | { ok: false; error: string };
+
 function typeFromName(fileName: string): string {
   const lower = fileName.toLowerCase();
   if (lower.match(/\.(png|jpe?g|gif|webp|svg|avif|bmp|ico)$/)) return "image";
   if (lower.match(/\.(mp4|webm|mov|avi|mkv)$/)) return "video";
   return "doc";
+}
+
+function documentExtension(fileName: string): string | null {
+  const match = fileName.toLowerCase().match(/\.(pdf|doc|docx)$/);
+  return match ? match[1] : null;
+}
+
+function validateDocument(fileName: string, file: Blob): ValidationResult {
+  const extension = documentExtension(fileName);
+  if (!extension) return { ok: true };
+  if (file.size > MAX_DOCUMENT_BYTES) {
+    return { ok: false, status: 413, error: "Documents must be 5MB or smaller" };
+  }
+
+  const mime = file.type.trim().toLowerCase();
+  const allowed = DOCUMENT_MIME_TYPES[extension] || [];
+  if (mime && mime !== "application/octet-stream" && !allowed.includes(mime)) {
+    return { ok: false, status: 400, error: "Unsupported document type" };
+  }
+  return { ok: true };
+}
+
+function normalizeFolder(value: string | undefined): FolderResult {
+  if (!value) return { ok: true };
+  const trimmed = value.trim().replace(/^\/+|\/+$/g, "");
+  if (!trimmed) return { ok: false, error: "Invalid folder path" };
+
+  const segments = trimmed.split("/");
+  if (segments.length > 5) return { ok: false, error: "Invalid folder path" };
+
+  const safe: string[] = [];
+  for (const raw of segments) {
+    const segment = raw.trim().replace(/[^a-zA-Z0-9._-]/g, "-").replace(/-+/g, "-");
+    if (!segment || segment === "." || segment === ".." || segment.length > 128) {
+      return { ok: false, error: "Invalid folder path" };
+    }
+    safe.push(segment);
+  }
+  return { ok: true, folder: safe.join("/") };
+}
+
+function formString(formData: FormData, key: string): string | undefined {
+  const value = formData.get(key);
+  return typeof value === "string" && value ? value : undefined;
 }
 
 function sanitizeSegment(segment: string): string {
@@ -36,16 +91,16 @@ export async function handleUpload(request: Request, env: Env, origin: string | 
 
     if (contentType.includes("multipart/form-data")) {
       const formData = await request.formData();
-      const f = formData.get("file") as File | null;
-      folder = (formData.get("folder") as string) || undefined;
-      authorId = (formData.get("authorId") as string) || null;
+      const f = formData.get("file");
+      folder = formString(formData, "folder");
+      authorId = formString(formData, "authorId") || null;
       record = formData.get("record") === "true";
       optimize = formData.get("optimize") !== "false";
-      if (!f) {
+      if (!f || typeof f === "string") {
         return jsonResp({ error: "No file provided" }, 400, origin);
       }
       file = f;
-      fileName = f.name || "upload";
+      fileName = (f as File).name || "upload";
     } else {
       const body = await request.json() as {
         file?: string | { data: string };
@@ -65,7 +120,10 @@ export async function handleUpload(request: Request, env: Env, origin: string | 
         return jsonResp({ error: "No file provided" }, 400, origin);
       }
 
-      const dataStr = typeof body.file === "string" ? body.file : body.file.data;
+      const dataStr = typeof body.file === "string" ? body.file : typeof body.file.data === "string" ? body.file.data : "";
+      if (!dataStr) {
+        return jsonResp({ error: "No file provided" }, 400, origin);
+      }
       const base64Match = dataStr.match(/^data:([^;]+);base64,(.+)$/);
       if (base64Match) {
         const bytes = Uint8Array.from(atob(base64Match[2]), (c) => c.charCodeAt(0));
@@ -76,6 +134,21 @@ export async function handleUpload(request: Request, env: Env, origin: string | 
       }
     }
 
+    const normalizedFolder = normalizeFolder(folder);
+    if (!normalizedFolder.ok) {
+      return jsonResp({ error: normalizedFolder.error }, 400, origin);
+    }
+    const safeFolder = normalizedFolder.folder;
+
+    if (safeFolder?.startsWith("applications/") && !documentExtension(fileName)) {
+      return jsonResp({ error: "Only PDF, DOC, and DOCX files are allowed in application folders" }, 400, origin);
+    }
+
+    const document = validateDocument(fileName, file);
+    if (!document.ok) {
+      return jsonResp({ error: document.error }, document.status, origin);
+    }
+
     let optimized = false;
     if (optimize && typeFromName(fileName) === "image") {
       const result = await optimizeLossless(file);
@@ -84,10 +157,9 @@ export async function handleUpload(request: Request, env: Env, origin: string | 
     }
 
     const name = fileName || "upload";
-    const folderSegment = folder ? sanitizeSegment(folder.replace(/^\/+|\/+$/g, "")) : "";
     const uniqueId = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-    const key = folderSegment
-      ? `${folderSegment}/${uniqueId}-${sanitizeSegment(name)}`
+    const key = safeFolder
+      ? `${safeFolder}/${uniqueId}-${sanitizeSegment(name)}`
       : `${uniqueId}-${sanitizeSegment(name)}`;
 
     await env.UPLOADS.put(key, file.stream(), {
