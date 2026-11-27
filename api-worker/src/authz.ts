@@ -1,5 +1,6 @@
 import { Env } from "./env";
 import { jsonResp } from "./supabase";
+import { asString } from "./validation";
 
 // ── Identity ────────────────────────────────────────────────────────────────
 
@@ -7,6 +8,8 @@ export type Identity = {
   authenticated: boolean;
   userId: string | null;
   role: string | null;
+  name: string | null;
+  imageRef: string | null;
   isAdmin: boolean;
   isActive: boolean;
   viaApiKey: boolean;
@@ -15,13 +18,13 @@ export type Identity = {
 export async function resolveIdentity(request: Request, env: Env): Promise<Identity> {
   const apiKey = request.headers.get("X-API-Key");
   if (apiKey && env.WORKER_API_KEY && apiKey === env.WORKER_API_KEY) {
-    return { authenticated: true, userId: null, role: null, isAdmin: true, isActive: true, viaApiKey: true };
+    return { authenticated: true, userId: null, role: null, name: null, imageRef: null, isAdmin: true, isActive: true, viaApiKey: true };
   }
 
   const cookieHeader = request.headers.get("Cookie") || "";
   const authHeader = request.headers.get("Authorization") || "";
   if (!cookieHeader && !authHeader) {
-    return { authenticated: false, userId: null, role: null, isAdmin: false, isActive: false, viaApiKey: false };
+    return { authenticated: false, userId: null, role: null, name: null, imageRef: null, isAdmin: false, isActive: false, viaApiKey: false };
   }
 
   try {
@@ -30,11 +33,20 @@ export async function resolveIdentity(request: Request, env: Env): Promise<Ident
       headers: { Cookie: cookieHeader, Authorization: authHeader },
     });
     if (!res.ok) {
-      return { authenticated: false, userId: null, role: null, isAdmin: false, isActive: false, viaApiKey: false };
+      return { authenticated: false, userId: null, role: null, name: null, imageRef: null, isAdmin: false, isActive: false, viaApiKey: false };
     }
     const data = (await res.json()) as {
       authenticated?: boolean;
-      user?: { id?: string; is_admin?: boolean; isAdmin?: boolean } | null;
+      user?: {
+        id?: string;
+        name?: string;
+        full_name?: string;
+        image_ref?: string | null;
+        image?: string | null;
+        avatar_url?: string | null;
+        is_admin?: boolean;
+        isAdmin?: boolean;
+      } | null;
       role?: string | null;
       isAdmin?: boolean;
       isActive?: boolean;
@@ -45,14 +57,16 @@ export async function resolveIdentity(request: Request, env: Env): Promise<Ident
         authenticated: true,
         userId: data.user.id as string,
         role: data.role || null,
+        name: asString(data.user.name) || asString(data.user.full_name),
+        imageRef: asString(data.user.image_ref) || asString(data.user.image) || asString(data.user.avatar_url),
         isAdmin: data.isAdmin === true || data.user.is_admin === true || data.user.isAdmin === true,
         isActive: data.isActive !== false,
         viaApiKey: false,
       };
     }
-    return { authenticated: false, userId: null, role: null, isAdmin: false, isActive: false, viaApiKey: false };
+    return { authenticated: false, userId: null, role: null, name: null, imageRef: null, isAdmin: false, isActive: false, viaApiKey: false };
   } catch {
-    return { authenticated: false, userId: null, role: null, isAdmin: false, isActive: false, viaApiKey: false };
+    return { authenticated: false, userId: null, role: null, name: null, imageRef: null, isAdmin: false, isActive: false, viaApiKey: false };
   }
 }
 
@@ -96,7 +110,6 @@ export const USER_COMPANY_ROLES = [
 export const USER_COMPANY_STATUSES = [
   "confirmation_pending",
   "accepted",
-  "active",
   "rejected",
 ] as const;
 

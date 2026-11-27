@@ -4,16 +4,14 @@ export const APPLICATION_STATUSES = [
   "pending",
   "in_review",
   "interview_pending",
-  "technical_exam",
   "technical_exam_pending",
-  "contract_signing",
   "contract_signing_pending",
+  "not_proceeding",
   "hired",
   "started_job",
   "started_internship",
-  "rejected",
-  "not_proceeding",
   "quit",
+  "rejected",
 ] as const;
 
 export const APPLICATION_STATUS_COUNT_KEYS = [

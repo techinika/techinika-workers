@@ -3,6 +3,7 @@ import {
   jsonResp,
   supabaseGet,
   supabaseInsert,
+  supabaseInsertIfMissing,
   supabaseUpdate,
   supabaseDelete,
 } from "../supabase";
@@ -35,6 +36,33 @@ async function readJsonBody(request: Request): Promise<JsonBody | null> {
 
 function encodeFilterValue(value: string): string {
   return encodeURIComponent(value);
+}
+
+async function ensureAuthor(env: Env, identity: Identity, origin: string | null): Promise<Response | null> {
+  const userId = identity.userId;
+  if (!userId) return null;
+
+  const existingRes = await supabaseGet(
+    env,
+    "authors",
+    `id=eq.${encodeFilterValue(userId)}&select=id&limit=1`,
+  );
+  if (!existingRes.ok) {
+    return jsonResp({ error: `Failed to verify author: ${await existingRes.text()}` }, 400, origin);
+  }
+
+  const existing = await existingRes.json() as { id: string }[];
+  if (existing.length > 0) return null;
+
+  const insertRes = await supabaseInsertIfMissing(env, "authors", {
+    id: userId,
+    name: identity.name || "User",
+    image_ref: identity.imageRef,
+  });
+  if (!insertRes.ok) {
+    return jsonResp({ error: `Failed to create author: ${await insertRes.text()}` }, 400, origin);
+  }
+  return null;
 }
 
 async function deleteCompanyRows(env: Env, companyId: string, origin: string | null): Promise<Response | null> {
@@ -157,6 +185,13 @@ export async function handleCreateCompany(request: Request, env: Env, origin: st
   if (!companyId) return jsonResp({ error: "Created company has no id" }, 500, origin);
 
   if (creatorId) {
+    const authorError = await ensureAuthor(env, identity, origin);
+    if (authorError) {
+      await deleteCompanyRows(env, companyId, origin);
+      await supabaseDelete(env, "featured_startups", `id=eq.${encodeFilterValue(companyId)}`);
+      return authorError;
+    }
+
     const membershipRes = await supabaseInsert(env, "user_company", {
       user_id: creatorId,
       company_id: companyId,
@@ -359,6 +394,11 @@ export async function handleAddCompanyUser(request: Request, env: Env, companyId
       : "confirmation_pending";
   const addedBy = identity.userId || asString(body.added_by) || null;
 
+  if (isCreatorLink) {
+    const authorError = await ensureAuthor(env, identity, origin);
+    if (authorError) return authorError;
+  }
+
   const existing = await getMembership(env, userId, companyId);
   if (existing) {
     const res = await supabaseUpdate(env, "user_company", `id=eq.${encodeFilterValue(existing.id)}`, {
@@ -369,7 +409,7 @@ export async function handleAddCompanyUser(request: Request, env: Env, companyId
     });
     if (!res.ok) return jsonResp({ error: await res.text() }, 400, origin);
     const updated = await res.json() as Record<string, unknown>[];
-    if (status === "accepted" || status === "active") await setCompanyClaimed(env, companyId, true);
+    if (status === "accepted") await setCompanyClaimed(env, companyId, true);
     return jsonResp(updated[0], 200, origin);
   }
 
@@ -386,7 +426,7 @@ export async function handleAddCompanyUser(request: Request, env: Env, companyId
     return jsonResp({ error }, 400, origin);
   }
   const data = await res.json() as Record<string, unknown>[];
-  if (status === "accepted" || status === "active") await setCompanyClaimed(env, companyId, true);
+  if (status === "accepted") await setCompanyClaimed(env, companyId, true);
   return jsonResp(data[0], 201, origin);
 }
 
@@ -414,7 +454,7 @@ export async function handleUpdateCompanyUser(
   if (isSelf) {
     if (body.role !== undefined) updates.role = body.role;
     if (body.status !== undefined) {
-      if (body.status === "accepted" || body.status === "active") {
+      if (body.status === "accepted") {
         return jsonResp({ error: "You cannot approve your own membership" }, 403, origin);
       }
       updates.status = body.status;

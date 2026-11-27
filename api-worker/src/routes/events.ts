@@ -47,6 +47,7 @@ function validateEventDates(
 }
 
 function normalizeEventBody(body: Record<string, unknown>, origin: string | null): Response | null {
+  if ("registration_type" in body) body.registration_type = asString(body.registration_type);
   if ("tags" in body) body.tags = normalizeTags(body.tags);
   if ("seo_description" in body && typeof body.seo_description === "string") {
     body.seo_description = body.seo_description.trim();

@@ -42,7 +42,18 @@ async function authorizeOpportunity(request: Request, env: Env, origin: string |
 
 const OPPORTUNITY_APPLICATION_METHODS = ["dashboard", "email"] as const;
 
-function normalizeOpportunityBody(body: Record<string, unknown>, isCreate: boolean, origin: string | null): Response | null {
+function deriveApplicationType(value: unknown): string | null {
+  const link = asString(value);
+  if (!link) return null;
+  return link === "apply" ? "internal" : "external";
+}
+
+function normalizeOpportunityBody(
+  body: Record<string, unknown>,
+  isCreate: boolean,
+  origin: string | null,
+  existingApplicationLink?: unknown,
+): Response | null {
   if ("status" in body) {
     if (isCreate && (body.status === null || body.status === undefined || body.status === "")) {
       body.status = "Draft";
@@ -66,6 +77,12 @@ function normalizeOpportunityBody(body: Record<string, unknown>, isCreate: boole
       return jsonResp({ error: "Invalid application_method" }, 400, origin);
     }
     body.application_method = method;
+  }
+
+  if (isCreate || "application_link" in body || "application_type" in body) {
+    body.application_type = deriveApplicationType(
+      "application_link" in body ? body.application_link : existingApplicationLink,
+    );
   }
 
   if ("expires_at" in body) {
@@ -143,7 +160,16 @@ export async function handleUpdateOpportunity(request: Request, env: Env, oppId:
   const body = await request.json() as Record<string, unknown>;
   delete body?.id;
   delete body?.company_id;
-  const invalid = normalizeOpportunityBody(body, false, origin);
+
+  let existingApplicationLink: unknown;
+  if (!("application_link" in body) && "application_type" in body) {
+    const existingRes = await supabaseGet(env, "opportunities", `id=eq.${oppId}&select=application_link&limit=1`);
+    if (!existingRes.ok) return jsonResp({ error: await existingRes.text() }, 400, origin);
+    const existing = await existingRes.json() as { application_link?: unknown }[];
+    existingApplicationLink = existing[0]?.application_link;
+  }
+
+  const invalid = normalizeOpportunityBody(body, false, origin, existingApplicationLink);
   if (invalid) return invalid;
   const res = await supabaseUpdate(env, "opportunities", `id=eq.${oppId}`, { ...body, updated_at: new Date().toISOString() });
   if (!res.ok) return jsonResp({ error: await res.text() }, 400, origin);
