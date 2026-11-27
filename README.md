@@ -83,6 +83,13 @@ in Resend before deploying:
   user-facing address (`support@techinika.com`, `editorial@techinika.com`) — those are contact
   addresses only.
 - `SUPABASE_URL` (https://api.techinika.com)
+
+`POST /api/send-email` requires `X-API-Key` and accepts `toEmail`, `subject`, plus `message` or
+`html`, with optional `text`, `from`, `replyTo`, and `attachments`. Each attachment is
+`{ filename, contentType?, content }` where `content` is base64; Resend receives it as a base64
+attachment with `content_type`. A custom `from` must use a verified sender/domain. Request bodies
+up to 30MB are accepted; each attachment must stay within 20MB. Non-2xx responses are JSON
+`{ "error": "<provider message>" }` with the upstream failure reason.
 - `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_KEY`
 
 ### uploads-worker
