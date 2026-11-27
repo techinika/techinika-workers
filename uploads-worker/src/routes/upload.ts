@@ -3,7 +3,28 @@ import { jsonResp } from "../cors";
 import { verifyApiKey } from "../auth";
 import { optimizeLossless } from "../optimize";
 
+const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
 const MAX_DOCUMENT_BYTES = 5 * 1024 * 1024;
+const MAX_REQUEST_OVERHEAD_BYTES = 6 * 1024 * 1024;
+
+const ALLOWED_IMAGE_MIME_TYPES = new Set([
+  "image/jpeg",
+  "image/png",
+  "image/webp",
+  "image/gif",
+  "image/svg+xml",
+  "image/avif",
+]);
+
+const IMAGE_MIME_BY_EXTENSION: Record<string, string> = {
+  png: "image/png",
+  jpg: "image/jpeg",
+  jpeg: "image/jpeg",
+  gif: "image/gif",
+  webp: "image/webp",
+  svg: "image/svg+xml",
+  avif: "image/avif",
+};
 
 const DOCUMENT_MIME_TYPES: Record<string, string[]> = {
   pdf: ["application/pdf"],
@@ -24,6 +45,24 @@ function typeFromName(fileName: string): string {
 function documentExtension(fileName: string): string | null {
   const match = fileName.toLowerCase().match(/\.(pdf|doc|docx)$/);
   return match ? match[1] : null;
+}
+
+function validateImage(fileName: string, file: Blob): ValidationResult {
+  const mime = file.type.trim().toLowerCase();
+  const extension = fileName.toLowerCase().match(/\.([^.]+)$/)?.[1] || "";
+  const isImage = mime.startsWith("image/") || typeFromName(fileName) === "image";
+  if (!isImage) return { ok: true };
+
+  if (mime && mime !== "application/octet-stream") {
+    return ALLOWED_IMAGE_MIME_TYPES.has(mime)
+      ? { ok: true }
+      : { ok: false, status: 400, error: "Unsupported image type" };
+  }
+
+  const expectedMime = IMAGE_MIME_BY_EXTENSION[extension];
+  return expectedMime && ALLOWED_IMAGE_MIME_TYPES.has(expectedMime)
+    ? { ok: true }
+    : { ok: false, status: 400, error: "Unsupported image type" };
 }
 
 function validateDocument(fileName: string, file: Blob): ValidationResult {
@@ -70,13 +109,18 @@ function sanitizeSegment(segment: string): string {
 }
 
 function publicUrl(env: Env, key: string): string {
-  const base = env.ASSETS_URL.replace(/\/+$/, "");
+  const base = (env.ASSETS_URL || "https://assets.techinika.com").replace(/\/+$/, "");
   return `${base}/${key.split("/").map(encodeURIComponent).join("/")}`;
 }
 
 export async function handleUpload(request: Request, env: Env, origin: string | null): Promise<Response> {
   if (!verifyApiKey(request, env)) {
     return jsonResp({ error: "Unauthorized" }, 401, origin);
+  }
+
+  const contentLength = Number(request.headers.get("content-length"));
+  if (Number.isFinite(contentLength) && contentLength > MAX_UPLOAD_BYTES + MAX_REQUEST_OVERHEAD_BYTES) {
+    return jsonResp({ error: "Files must be 10MB or smaller" }, 413, origin);
   }
 
   try {
@@ -140,8 +184,17 @@ export async function handleUpload(request: Request, env: Env, origin: string | 
     }
     const safeFolder = normalizedFolder.folder;
 
+    if (file.size > MAX_UPLOAD_BYTES) {
+      return jsonResp({ error: "Files must be 10MB or smaller" }, 413, origin);
+    }
+
     if (safeFolder?.startsWith("applications/") && !documentExtension(fileName)) {
       return jsonResp({ error: "Only PDF, DOC, and DOCX files are allowed in application folders" }, 400, origin);
+    }
+
+    const image = validateImage(fileName, file);
+    if (!image.ok) {
+      return jsonResp({ error: image.error }, image.status, origin);
     }
 
     const document = validateDocument(fileName, file);
@@ -205,7 +258,7 @@ export async function handleUpload(request: Request, env: Env, origin: string | 
         name,
         fileType: typeFromName(fileName),
         optimized,
-        ...(assetId ? { asset_id: assetId } : {}),
+        asset_id: assetId,
       },
       200,
       origin,

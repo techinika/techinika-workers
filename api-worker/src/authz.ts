@@ -15,7 +15,7 @@ export type Identity = {
 export async function resolveIdentity(request: Request, env: Env): Promise<Identity> {
   const apiKey = request.headers.get("X-API-Key");
   if (apiKey && env.WORKER_API_KEY && apiKey === env.WORKER_API_KEY) {
-    return { authenticated: true, userId: null, role: null, isAdmin: false, isActive: true, viaApiKey: true };
+    return { authenticated: true, userId: null, role: null, isAdmin: true, isActive: true, viaApiKey: true };
   }
 
   const cookieHeader = request.headers.get("Cookie") || "";
@@ -34,7 +34,7 @@ export async function resolveIdentity(request: Request, env: Env): Promise<Ident
     }
     const data = (await res.json()) as {
       authenticated?: boolean;
-      user?: { id?: string } | null;
+      user?: { id?: string; is_admin?: boolean; isAdmin?: boolean } | null;
       role?: string | null;
       isAdmin?: boolean;
       isActive?: boolean;
@@ -45,7 +45,7 @@ export async function resolveIdentity(request: Request, env: Env): Promise<Ident
         authenticated: true,
         userId: data.user.id as string,
         role: data.role || null,
-        isAdmin: !!data.isAdmin,
+        isAdmin: data.isAdmin === true || data.user.is_admin === true || data.user.isAdmin === true,
         isActive: data.isActive !== false,
         viaApiKey: false,
       };
@@ -84,6 +84,29 @@ export function isValidCompanyRole(value: unknown): value is CompanyRole {
 export const EVENT_ROLES: CompanyRole[] = ["creator", "manager", "events_manager", "admin"];
 export const OPPORTUNITY_ROLES: CompanyRole[] = ["creator", "manager", "opportunities_manager", "hiring_manager", "admin"];
 export const COMPANY_ROLES: CompanyRole[] = ["creator", "manager", "admin"];
+
+export const USER_COMPANY_ROLES = [
+  "creator",
+  "manager",
+  "events_manager",
+  "opportunities_manager",
+  "employee",
+] as const;
+
+export const USER_COMPANY_STATUSES = [
+  "confirmation_pending",
+  "accepted",
+  "active",
+  "rejected",
+] as const;
+
+export function isValidUserCompanyRole(value: unknown): value is (typeof USER_COMPANY_ROLES)[number] {
+  return typeof value === "string" && (USER_COMPANY_ROLES as readonly string[]).includes(value);
+}
+
+export function isValidUserCompanyStatus(value: unknown): value is (typeof USER_COMPANY_STATUSES)[number] {
+  return typeof value === "string" && (USER_COMPANY_STATUSES as readonly string[]).includes(value);
+}
 
 export type Membership = {
   id: string;
@@ -131,11 +154,8 @@ export type MembershipOutcome =
 export async function requireUser(request: Request, env: Env, origin: string | null): Promise<IdentityOutcome> {
   const identity = await resolveIdentity(request, env);
 
-  if (!identity.authenticated || !identity.userId) {
+  if (!identity.authenticated || (!identity.userId && !identity.isAdmin)) {
     return { ok: false, response: jsonResp({ error: "Unauthorized" }, 401, origin) };
-  }
-  if (identity.viaApiKey) {
-    return { ok: false, response: jsonResp({ error: "Forbidden" }, 403, origin) };
   }
   if (!identity.isActive) {
     return { ok: false, response: jsonResp({ error: "Account inactive" }, 403, origin) };
@@ -151,7 +171,7 @@ export async function requireSameUser(
 ): Promise<IdentityOutcome> {
   const user = await requireUser(request, env, origin);
   if (!user.ok) return user;
-  if (user.identity.userId !== expectedUserId) {
+  if (!user.identity.isAdmin && user.identity.userId !== expectedUserId) {
     return { ok: false, response: jsonResp({ error: "Forbidden" }, 403, origin) };
   }
   return user;
@@ -172,7 +192,7 @@ export async function requireCompany(
     return {
       ok: true,
       identity: user.identity,
-      membership: { id: "", user_id: user.identity.userId as string, company_id: companyId, role: "manager", status: "active" },
+      membership: { id: "", user_id: user.identity.userId || "", company_id: companyId, role: "manager", status: "active" },
     };
   }
 

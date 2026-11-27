@@ -1,7 +1,13 @@
 import { Env } from "../env";
-import { jsonResp, supabaseGet, supabaseInsert, supabaseUpdate, supabaseDelete } from "../supabase";
+import {
+  jsonResp,
+  supabaseGet,
+  supabaseInsert,
+  supabaseUpdate,
+  supabaseDelete,
+} from "../supabase";
 import { COMPANY_CONTACT_FIELDS, COMPANY_WITH_LOGO_SELECT, EVENT_SELECT, CompanyWithAsset, resolveCompanyLogo } from "../hydration";
-import { asString, clampInt, normalizeCompanyContactFields } from "../validation";
+import { asString, clampInt, isSafeId, normalizeCompanyContactFields } from "../validation";
 import { handleGetCompanyDashboardSummary } from "./dashboard";
 import {
   requireUser,
@@ -10,10 +16,76 @@ import {
   getMembership,
   getMembershipById,
   COMPANY_ROLES,
-  isValidCompanyRole,
+  isValidUserCompanyRole,
+  isValidUserCompanyStatus,
   Identity,
   Membership,
 } from "../authz";
+
+type JsonBody = Record<string, unknown>;
+
+async function readJsonBody(request: Request): Promise<JsonBody | null> {
+  try {
+    const body = await request.json() as unknown;
+    return body && typeof body === "object" && !Array.isArray(body) ? body as JsonBody : null;
+  } catch {
+    return null;
+  }
+}
+
+function encodeFilterValue(value: string): string {
+  return encodeURIComponent(value);
+}
+
+async function deleteCompanyRows(env: Env, companyId: string, origin: string | null): Promise<Response | null> {
+  for (const table of ["user_company", "company_industries"] as const) {
+    const res = await supabaseDelete(env, table, `company_id=eq.${encodeFilterValue(companyId)}`);
+    if (!res.ok) {
+      return jsonResp({ error: `Failed to clean up ${table}: ${await res.text()}` }, 400, origin);
+    }
+  }
+  return null;
+}
+
+async function setCompanyClaimed(env: Env, companyId: string, claimed: boolean): Promise<boolean> {
+  const res = await supabaseUpdate(
+    env,
+    "featured_startups",
+    `id=eq.${encodeFilterValue(companyId)}`,
+    { claimed },
+  );
+  if (!res.ok) console.error("Failed to update company claimed flag:", await res.text());
+  return res.ok;
+}
+
+async function hasActiveCompanyMembers(env: Env, companyId: string): Promise<boolean> {
+  const res = await supabaseGet(
+    env,
+    "user_company",
+    `company_id=eq.${encodeFilterValue(companyId)}&status=in.(accepted,active,confirmation_pending)&limit=1&select=id`,
+  );
+  if (!res.ok) throw new Error(await res.text());
+  const rows = await res.json() as { id: string }[];
+  return rows.length > 0;
+}
+
+async function syncCompanyClaimed(env: Env, companyId: string): Promise<void> {
+  if (!companyId) return;
+  try {
+    await setCompanyClaimed(env, companyId, await hasActiveCompanyMembers(env, companyId));
+  } catch (error) {
+    console.error("Failed to sync company claimed flag:", error);
+  }
+}
+
+function hydrateUserCompanyRows(rows: Record<string, unknown>[]): Record<string, unknown>[] {
+  return rows.map((row) => {
+    const rawCompany = row.company;
+    const company = Array.isArray(rawCompany) ? rawCompany[0] : rawCompany;
+    if (!company || typeof company !== "object") return row;
+    return { ...row, company: resolveCompanyLogo(company as CompanyWithAsset) };
+  });
+}
 
 // ── Company Reads (public) ──────────────────────────────────
 
@@ -66,25 +138,47 @@ export async function handleGetCompanyOpportunities(env: Env, companyId: string,
 // ── Company Writes ───────────────────────────────────────────
 
 export async function handleCreateCompany(request: Request, env: Env, origin: string | null, identity: Identity) {
-  const body = await request.json() as Record<string, unknown>;
-  delete body?.id;
+  const body = await readJsonBody(request);
+  if (!body) return jsonResp({ error: "Invalid JSON body" }, 400, origin);
+
+  const requestedCreator = asString(body.creator_user_id);
+  const creatorId = requestedCreator || identity.userId;
+  if (requestedCreator && !identity.isAdmin && requestedCreator !== identity.userId) {
+    return jsonResp({ error: "Forbidden" }, 403, origin);
+  }
+  delete body.id;
+  delete body.creator_user_id;
+
   const invalid = normalizeCompanyContactFields(body);
   if (invalid) return jsonResp({ error: invalid }, 400, origin);
+
   const res = await supabaseInsert(env, "featured_startups", body);
   if (!res.ok) return jsonResp({ error: await res.text() }, 400, origin);
   const data = await res.json() as Record<string, unknown>[];
   const company = data[0];
+  const companyId = typeof company?.id === "string" ? company.id : "";
 
-  // The creator automatically becomes the owner (active) of their company.
-  if (company && typeof company.id === "string" && identity.userId) {
-    await supabaseInsert(env, "user_company", {
-      user_id: identity.userId,
-      company_id: company.id,
+  if (!companyId) return jsonResp({ error: "Created company has no id" }, 500, origin);
+
+  if (creatorId) {
+    const membershipRes = await supabaseInsert(env, "user_company", {
+      user_id: creatorId,
+      company_id: companyId,
       role: "creator",
       status: "active",
-      added_by: identity.userId,
+      added_by: identity.userId || creatorId,
     });
-    await supabaseUpdate(env, "featured_startups", `id=eq.${company.id}`, { claimed: true });
+    if (!membershipRes.ok) {
+      await deleteCompanyRows(env, companyId, origin);
+      await supabaseDelete(env, "featured_startups", `id=eq.${encodeFilterValue(companyId)}`);
+      return jsonResp({ error: `Failed to link creator: ${await membershipRes.text()}` }, 500, origin);
+    }
+  }
+
+  if (!(await setCompanyClaimed(env, companyId, !!creatorId))) {
+    await deleteCompanyRows(env, companyId, origin);
+    await supabaseDelete(env, "featured_startups", `id=eq.${encodeFilterValue(companyId)}`);
+    return jsonResp({ error: "Failed to mark company as claimed" }, 500, origin);
   }
 
   return jsonResp(company, 201, origin);
@@ -103,40 +197,73 @@ export async function handleUpdateCompany(request: Request, env: Env, companyId:
 }
 
 export async function handleDeleteCompany(env: Env, companyId: string, origin: string | null) {
-  const res = await supabaseDelete(env, "featured_startups", `id=eq.${companyId}`);
+  const cleanupError = await deleteCompanyRows(env, companyId, origin);
+  if (cleanupError) return cleanupError;
+  const res = await supabaseDelete(env, "featured_startups", `id=eq.${encodeFilterValue(companyId)}`);
   if (!res.ok) return jsonResp({ error: await res.text() }, 400, origin);
   return jsonResp({ success: true }, 200, origin);
 }
 
 export async function handleClaimCompany(request: Request, env: Env, origin: string | null, identity: Identity) {
-  const body = await request.json() as { user_id?: string; company_id?: string; added_by?: string };
-  if (!body.company_id) return jsonResp({ error: "company_id is required" }, 400, origin);
-  if (body.user_id && body.user_id !== identity.userId) {
+  const body = await readJsonBody(request);
+  if (!body) return jsonResp({ error: "Invalid JSON body" }, 400, origin);
+
+  const userId = asString(body.user_id);
+  const companyId = asString(body.company_id);
+  if (!userId) return jsonResp({ error: "user_id is required" }, 400, origin);
+  if (!companyId) return jsonResp({ error: "company_id is required" }, 400, origin);
+  if (!identity.isAdmin && identity.userId !== userId) {
     return jsonResp({ error: "Forbidden" }, 403, origin);
   }
-  const userId = identity.userId as string;
 
-  // Cannot claim a company you already have a link with.
-  const existing = await getMembership(env, userId, body.company_id);
-  if (existing) return jsonResp({ error: "You already have a request or membership for this company" }, 409, origin);
+  const requestedRole = body.role === undefined ? "manager" : body.role;
+  if (!isValidUserCompanyRole(requestedRole)) return jsonResp({ error: "Invalid role" }, 400, origin);
 
-  // Company must exist and not already be claimed by someone else.
-  const companyRes = await supabaseGet(env, "featured_startups", `id=eq.${body.company_id}&select=id,claimed,${COMPANY_CONTACT_FIELDS}&limit=1`);
+  const companyRes = await supabaseGet(
+    env,
+    "featured_startups",
+    `id=eq.${encodeFilterValue(companyId)}&select=id,claimed,${COMPANY_CONTACT_FIELDS}&limit=1`,
+  );
   if (!companyRes.ok) return jsonResp({ error: await companyRes.text() }, 400, origin);
-  const companies = await companyRes.json() as { id: string; claimed?: boolean | null }[];
-  const company = companies[0];
-  if (!company) return jsonResp({ error: "Company not found" }, 404, origin);
-  if (company.claimed) return jsonResp({ error: "This company has already been claimed" }, 409, origin);
+  const companies = await companyRes.json() as { id: string }[];
+  if (!companies[0]) return jsonResp({ error: "Company not found" }, 404, origin);
+
+  const existing = await getMembership(env, userId, companyId);
+  const addedBy = asString(body.added_by) || userId;
+  if (existing) {
+    const status = existing.status;
+    if (status === "accepted" || status === "active") {
+      return jsonResp({ error: "You are already a member of this company" }, 409, origin);
+    }
+    if (status === "confirmation_pending") {
+      return jsonResp({ error: "Your request to join this company is already pending approval" }, 409, origin);
+    }
+    const updateRes = await supabaseUpdate(
+      env,
+      "user_company",
+      `id=eq.${encodeFilterValue(existing.id)}`,
+      {
+        role: requestedRole,
+        status: "confirmation_pending",
+        added_by: addedBy,
+        created_at: new Date().toISOString(),
+      },
+    );
+    if (!updateRes.ok) return jsonResp({ error: await updateRes.text() }, 400, origin);
+    const updated = await updateRes.json() as Record<string, unknown>[];
+    await setCompanyClaimed(env, companyId, true);
+    return jsonResp(updated[0], 200, origin);
+  }
 
   const insertRes = await supabaseInsert(env, "user_company", {
     user_id: userId,
-    company_id: body.company_id,
-    role: "manager",
+    company_id: companyId,
+    role: requestedRole,
     status: "confirmation_pending",
-    added_by: body.added_by || userId,
+    added_by: addedBy,
   });
   if (!insertRes.ok) return jsonResp({ error: await insertRes.text() }, 400, origin);
-  await supabaseUpdate(env, "featured_startups", `id=eq.${body.company_id}`, { claimed: true });
+  await setCompanyClaimed(env, companyId, true);
   const data = await insertRes.json() as Record<string, unknown>[];
   return jsonResp(data[0], 201, origin);
 }
@@ -145,36 +272,58 @@ export async function handleClaimCompany(request: Request, env: Env, origin: str
 
 export async function handleGetUserCompanies(env: Env, userId: string, origin: string | null) {
   const select = `*,company:featured_startups(${COMPANY_WITH_LOGO_SELECT})`;
-  const res = await supabaseGet(env, "user_company", `user_id=eq.${userId}&select=${encodeURIComponent(select)}`);
+  const res = await supabaseGet(
+    env,
+    "user_company",
+    `user_id=eq.${encodeFilterValue(userId)}&select=${encodeURIComponent(select)}`,
+  );
   if (!res.ok) return jsonResp({ error: await res.text() }, 400, origin);
-  return jsonResp(await res.json(), 200, origin);
+  return jsonResp(hydrateUserCompanyRows(await res.json() as Record<string, unknown>[]), 200, origin);
 }
 
 export async function handleGetUserPendingRequests(env: Env, userId: string, origin: string | null) {
   const select = `*,company:featured_startups(${COMPANY_WITH_LOGO_SELECT})`;
-  const res = await supabaseGet(env, "user_company", `user_id=eq.${userId}&status=eq.confirmation_pending&select=${encodeURIComponent(select)}`);
+  const res = await supabaseGet(
+    env,
+    "user_company",
+    `user_id=eq.${encodeFilterValue(userId)}&status=eq.confirmation_pending&select=${encodeURIComponent(select)}`,
+  );
   if (!res.ok) return jsonResp({ error: await res.text() }, 400, origin);
-  return jsonResp(await res.json(), 200, origin);
+  return jsonResp(hydrateUserCompanyRows(await res.json() as Record<string, unknown>[]), 200, origin);
 }
 
 export async function handleGetUserPendingRequestByCompany(env: Env, userId: string, companyId: string, origin: string | null) {
-  const res = await supabaseGet(env, "user_company", `user_id=eq.${userId}&company_id=eq.${companyId}&status=eq.confirmation_pending&limit=1`);
+  const select = `*,company:featured_startups(${COMPANY_WITH_LOGO_SELECT})`;
+  const res = await supabaseGet(
+    env,
+    "user_company",
+    `user_id=eq.${encodeFilterValue(userId)}&company_id=eq.${encodeFilterValue(companyId)}&status=eq.confirmation_pending&limit=1&select=${encodeURIComponent(select)}`,
+  );
   if (!res.ok) return jsonResp({ error: await res.text() }, 400, origin);
-  const data = await res.json() as Record<string, unknown>[];
+  const data = hydrateUserCompanyRows(await res.json() as Record<string, unknown>[]);
   return jsonResp(data[0] || null, 200, origin);
 }
 
 export async function handleGetUserCompanyById(env: Env, userId: string, companyId: string, origin: string | null) {
   const select = `*,company:featured_startups(${COMPANY_WITH_LOGO_SELECT})`;
-  const res = await supabaseGet(env, "user_company", `user_id=eq.${userId}&company_id=eq.${companyId}&select=${encodeURIComponent(select)}&limit=1`);
+  const res = await supabaseGet(
+    env,
+    "user_company",
+    `user_id=eq.${encodeFilterValue(userId)}&company_id=eq.${encodeFilterValue(companyId)}&select=${encodeURIComponent(select)}&limit=1`,
+  );
   if (!res.ok) return jsonResp({ error: await res.text() }, 400, origin);
-  const data = await res.json() as Record<string, unknown>[];
+  const data = hydrateUserCompanyRows(await res.json() as Record<string, unknown>[]);
   return jsonResp(data[0] || null, 200, origin);
 }
 
 export async function handleRemoveUserCompany(env: Env, userId: string, companyId: string, origin: string | null) {
-  const res = await supabaseDelete(env, "user_company", `user_id=eq.${userId}&company_id=eq.${companyId}`);
+  const res = await supabaseDelete(
+    env,
+    "user_company",
+    `user_id=eq.${encodeFilterValue(userId)}&company_id=eq.${encodeFilterValue(companyId)}`,
+  );
   if (!res.ok) return jsonResp({ error: await res.text() }, 400, origin);
+  await syncCompanyClaimed(env, companyId);
   return jsonResp({ success: true }, 200, origin);
 }
 
@@ -188,31 +337,47 @@ export async function handleGetCompanyUsers(env: Env, companyId: string, origin:
 }
 
 export async function handleAddCompanyUser(request: Request, env: Env, companyId: string, origin: string | null, identity: Identity) {
-  const body = await request.json() as { user_email?: string; user_id?: string; role: string; status?: string; added_by?: string };
+  const body = await readJsonBody(request);
+  if (!body) return jsonResp({ error: "Invalid JSON body" }, 400, origin);
 
-  const userId = body.user_id;
+  const userId = asString(body.user_id);
   if (!userId) {
-    if (body.user_email) {
+    if (asString(body.user_email)) {
       return jsonResp({ error: "user_email lookup requires the authors email migration; provide user_id" }, 400, origin);
     }
     return jsonResp({ error: "user_id is required" }, 400, origin);
   }
 
   const role = body.role;
-  if (!isValidCompanyRole(role)) return jsonResp({ error: "Invalid role" }, 400, origin);
+  if (!isValidUserCompanyRole(role)) return jsonResp({ error: "Invalid role" }, 400, origin);
 
-  const status = body.status === "accepted" || body.status === "active" ? body.status : "confirmation_pending";
+  const status = isValidUserCompanyStatus(body.status) ? body.status : "confirmation_pending";
+  const addedBy = identity.userId || asString(body.added_by) || null;
 
-  // Managers may push a user straight to an active membership.
+  const existing = await getMembership(env, userId, companyId);
+  if (existing) {
+    const res = await supabaseUpdate(env, "user_company", `id=eq.${encodeFilterValue(existing.id)}`, {
+      role,
+      status,
+      added_by: addedBy,
+      updated_at: new Date().toISOString(),
+    });
+    if (!res.ok) return jsonResp({ error: await res.text() }, 400, origin);
+    const updated = await res.json() as Record<string, unknown>[];
+    if (status === "accepted" || status === "active") await setCompanyClaimed(env, companyId, true);
+    return jsonResp(updated[0], 200, origin);
+  }
+
   const res = await supabaseInsert(env, "user_company", {
     company_id: companyId,
     user_id: userId,
     role,
     status,
-    added_by: identity.userId || body.added_by || null,
+    added_by: addedBy,
   });
   if (!res.ok) return jsonResp({ error: await res.text() }, 400, origin);
   const data = await res.json() as Record<string, unknown>[];
+  if (status === "accepted" || status === "active") await setCompanyClaimed(env, companyId, true);
   return jsonResp(data[0], 201, origin);
 }
 
@@ -226,11 +391,15 @@ export async function handleUpdateCompanyUser(
   isSelf: boolean,
   manager: boolean,
 ) {
-  const body = await request.json() as Record<string, unknown>;
+  const body = await readJsonBody(request);
+  if (!body) return jsonResp({ error: "Invalid JSON body" }, 400, origin);
   const updates: Record<string, unknown> = { updated_at: new Date().toISOString() };
 
-  if (body.role !== undefined && !isValidCompanyRole(body.role)) {
+  if (body.role !== undefined && !isValidUserCompanyRole(body.role)) {
     return jsonResp({ error: "Invalid role" }, 400, origin);
+  }
+  if (body.status !== undefined && !isValidUserCompanyStatus(body.status)) {
+    return jsonResp({ error: "Invalid status" }, 400, origin);
   }
 
   if (isSelf) {
@@ -249,9 +418,17 @@ export async function handleUpdateCompanyUser(
     if (body.status !== undefined) updates.status = body.status;
   }
 
-  const res = await supabaseUpdate(env, "user_company", `id=eq.${target.id}`, updates);
+  const res = await supabaseUpdate(env, "user_company", `id=eq.${encodeFilterValue(target.id)}`, updates);
   if (!res.ok) return jsonResp({ error: await res.text() }, 400, origin);
   const data = await res.json() as Record<string, unknown>[];
+
+  const nextStatus = typeof updates.status === "string" ? updates.status : target.status;
+  if (nextStatus === "accepted" || nextStatus === "active") {
+    await setCompanyClaimed(env, target.company_id, true);
+  } else if (nextStatus === "rejected") {
+    await syncCompanyClaimed(env, target.company_id);
+  }
+
   return jsonResp(data[0], 200, origin);
 }
 
@@ -259,8 +436,9 @@ export async function handleDeleteCompanyUser(env: Env, origin: string | null, t
   if (!isSelf && !manager) {
     return jsonResp({ error: "Forbidden" }, 403, origin);
   }
-  const res = await supabaseDelete(env, "user_company", `id=eq.${target.id}`);
+  const res = await supabaseDelete(env, "user_company", `id=eq.${encodeFilterValue(target.id)}`);
   if (!res.ok) return jsonResp({ error: await res.text() }, 400, origin);
+  await syncCompanyClaimed(env, target.company_id);
   return jsonResp({ success: true }, 200, origin);
 }
 
@@ -402,15 +580,23 @@ export async function routeCompanies(request: Request, env: Env, url: URL, origi
   // Remove user company (leave)
   if (path.match(/^\/api\/users\/[^/]+\/companies\/[^/]+$/) && method === "DELETE") {
     const parts = path.split("/");
-    const user = await requireSameUser(request, env, origin, parts[3]);
+    if (!isSafeId(parts[3]) || !isSafeId(parts[5])) {
+      return jsonResp({ error: "Invalid user id or company id" }, 400, origin);
+    }
+    const user = await requireUser(request, env, origin);
     if (!user.ok) return user.response;
+    const isSelf = user.identity.userId === parts[3];
+    if (!isSelf && !user.identity.isAdmin) {
+      const auth = await requireCompany(request, env, origin, parts[5], COMPANY_ROLES);
+      if (!auth.ok) return auth.response;
+    }
     return handleRemoveUserCompany(env, parts[3], parts[5], origin);
   }
 
   // Company users list
   if (path.match(/^\/api\/companies\/[^/]+\/users$/) && method === "GET") {
     const id = path.split("/")[3];
-    const auth = await requireCompany(request, env, origin, id, COMPANY_ROLES);
+    const auth = await requireCompany(request, env, origin, id);
     if (!auth.ok) return auth.response;
     return handleGetCompanyUsers(env, id, origin);
   }

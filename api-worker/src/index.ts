@@ -4,7 +4,7 @@ import { routeOpportunities } from "./routes/opportunities";
 import { routeCompanies } from "./routes/companies";
 import { routeAssets } from "./routes/assets";
 import { jsonResp } from "./supabase";
-import { corsHeaders } from "./cors";
+import { corsHeaders, withCors } from "./cors";
 
 const DEFAULT_TTL = 60;
 
@@ -22,7 +22,8 @@ async function serveCached(
   const hasCredentials =
     request.headers.has("Origin") ||
     request.headers.has("Cookie") ||
-    request.headers.has("Authorization");
+    request.headers.has("Authorization") ||
+    request.headers.has("X-API-Key");
   const cacheable = request.method === "GET" && !hasCredentials;
 
   if (!cacheable) {
@@ -87,10 +88,11 @@ export default {
     };
 
     try {
-      return await serveCached(request, env, ctx, handle);
+      const response = await serveCached(request, env, ctx, handle);
+      return withCors(response, env, origin);
     } catch (err) {
       console.error("Worker error:", err);
-      return jsonResp({ error: "Internal server error" }, 500, origin);
+      return withCors(jsonResp({ error: "Internal server error" }, 500, origin), env, origin);
     }
   },
 };

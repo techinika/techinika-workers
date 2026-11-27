@@ -6,7 +6,7 @@ export function jsonResp(data: unknown, status = 200, origin: string | null = nu
     status,
     headers: {
       "Content-Type": "application/json",
-      ...corsHeaders(env as Env, origin),
+      ...corsHeaders(env, origin),
     },
   });
 }

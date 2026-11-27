@@ -67,10 +67,22 @@ export async function handleSendEmail(request: Request, env: Env, origin: string
     return jsonResp({ error: parsed.error }, parsed.status, origin);
   }
   const body = parsed.body;
-
   const { toEmail, subject, message, html, text, applicantName, opportunityTitle } = body;
-  if (!toEmail || !subject || (!message && !html && !text)) {
-    return jsonResp({ error: "Missing required fields" }, 400, origin);
+
+  const normalizedToEmail = typeof toEmail === "string" ? toEmail.trim() : "";
+  const normalizedSubject = typeof subject === "string" ? subject.trim() : "";
+  const normalizedMessage = typeof message === "string" && message.trim() ? message : null;
+  const normalizedText = typeof text === "string" && text.trim() ? text : null;
+  const normalizedHtml = typeof html === "string" && html.trim() ? html : null;
+
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedToEmail)) {
+    return jsonResp({ error: "Invalid toEmail address" }, 400, origin);
+  }
+  if (!normalizedSubject) {
+    return jsonResp({ error: "subject is required" }, 400, origin);
+  }
+  if (!normalizedMessage && !normalizedHtml && !normalizedText) {
+    return jsonResp({ error: "message or html is required" }, 400, origin);
   }
 
   const attachments = validateAttachments(body.attachments);
@@ -78,12 +90,12 @@ export async function handleSendEmail(request: Request, env: Env, origin: string
     return jsonResp({ error: attachments.error }, attachments.status, origin);
   }
 
-  let finalSubject = subject;
-  let finalHtml = html;
+  let finalSubject = normalizedSubject;
+  let finalHtml = normalizedHtml;
   if (!finalHtml) {
     const built = buildApplicantUpdateEmail({
-      subject,
-      message: message || text || "",
+      subject: normalizedSubject,
+      message: normalizedMessage || normalizedText || "",
       applicantName,
       opportunityTitle,
     });
@@ -94,10 +106,10 @@ export async function handleSendEmail(request: Request, env: Env, origin: string
   const from = body.from || env.EMAIL_FROM || "Techinika <no-reply@techinika.com>";
   const payload = {
     from,
-    to: toEmail,
+    to: normalizedToEmail,
     subject: finalSubject,
     html: finalHtml,
-    ...(text ? { text } : {}),
+    ...(normalizedText ? { text: normalizedText } : {}),
     ...(body.replyTo ? { reply_to: body.replyTo } : {}),
     ...(attachments.attachments ? { attachments: attachments.attachments } : {}),
   };

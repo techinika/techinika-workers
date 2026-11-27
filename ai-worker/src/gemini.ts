@@ -18,6 +18,7 @@ export interface GeminiRequest {
   temperature?: number;
   grounding?: boolean;
   json?: boolean;
+  responseSchema?: Record<string, unknown>;
 }
 
 interface GeminiResponse {
@@ -47,6 +48,9 @@ export async function geminiGenerate(env: Env, req: GeminiRequest): Promise<stri
   if (req.json) {
     (body.generationConfig as Record<string, unknown>).responseMimeType =
       "application/json";
+    if (req.responseSchema) {
+      (body.generationConfig as Record<string, unknown>).responseSchema = req.responseSchema;
+    }
   }
 
   const res = await fetch(
