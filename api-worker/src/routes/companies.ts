@@ -141,11 +141,7 @@ export async function handleCreateCompany(request: Request, env: Env, origin: st
   const body = await readJsonBody(request);
   if (!body) return jsonResp({ error: "Invalid JSON body" }, 400, origin);
 
-  const requestedCreator = asString(body.creator_user_id);
-  const creatorId = requestedCreator || identity.userId;
-  if (requestedCreator && !identity.isAdmin && requestedCreator !== identity.userId) {
-    return jsonResp({ error: "Forbidden" }, 403, origin);
-  }
+  const creatorId = identity.userId;
   delete body.id;
   delete body.creator_user_id;
 
@@ -165,8 +161,8 @@ export async function handleCreateCompany(request: Request, env: Env, origin: st
       user_id: creatorId,
       company_id: companyId,
       role: "creator",
-      status: "active",
-      added_by: identity.userId || creatorId,
+      status: "accepted",
+      added_by: creatorId,
     });
     if (!membershipRes.ok) {
       await deleteCompanyRows(env, companyId, origin);
@@ -340,7 +336,15 @@ export async function handleAddCompanyUser(request: Request, env: Env, companyId
   const body = await readJsonBody(request);
   if (!body) return jsonResp({ error: "Invalid JSON body" }, 400, origin);
 
-  const userId = asString(body.user_id);
+  const role = body.role;
+  if (!isValidUserCompanyRole(role)) return jsonResp({ error: "Invalid role" }, 400, origin);
+
+  const isCreatorLink = role === "creator";
+  if (isCreatorLink && !identity.userId) {
+    return jsonResp({ error: "Unauthorized" }, 401, origin);
+  }
+
+  const userId = isCreatorLink ? identity.userId : asString(body.user_id);
   if (!userId) {
     if (asString(body.user_email)) {
       return jsonResp({ error: "user_email lookup requires the authors email migration; provide user_id" }, 400, origin);
@@ -348,10 +352,11 @@ export async function handleAddCompanyUser(request: Request, env: Env, companyId
     return jsonResp({ error: "user_id is required" }, 400, origin);
   }
 
-  const role = body.role;
-  if (!isValidUserCompanyRole(role)) return jsonResp({ error: "Invalid role" }, 400, origin);
-
-  const status = isValidUserCompanyStatus(body.status) ? body.status : "confirmation_pending";
+  const status = isCreatorLink
+    ? "accepted"
+    : isValidUserCompanyStatus(body.status)
+      ? body.status
+      : "confirmation_pending";
   const addedBy = identity.userId || asString(body.added_by) || null;
 
   const existing = await getMembership(env, userId, companyId);
@@ -375,7 +380,11 @@ export async function handleAddCompanyUser(request: Request, env: Env, companyId
     status,
     added_by: addedBy,
   });
-  if (!res.ok) return jsonResp({ error: await res.text() }, 400, origin);
+  if (!res.ok) {
+    const error = await res.text();
+    if (res.status === 409) return jsonResp({ error: "Membership already exists" }, 409, origin);
+    return jsonResp({ error }, 400, origin);
+  }
   const data = await res.json() as Record<string, unknown>[];
   if (status === "accepted" || status === "active") await setCompanyClaimed(env, companyId, true);
   return jsonResp(data[0], 201, origin);
