@@ -1,7 +1,7 @@
 import { EmailAttachment } from "./env";
 
 export const MAX_ATTACHMENT_BYTES = 20 * 1024 * 1024;
-export const MAX_SES_MESSAGE_BYTES = 10 * 1024 * 1024;
+export const MAX_RESEND_MESSAGE_BYTES = 40 * 1024 * 1024;
 
 export type AttachmentValidationResult =
   | { ok: true; attachments?: EmailAttachment[]; encodedBytes: number; headerBytes: number }
@@ -30,14 +30,6 @@ function normalizeCid(value: string): string | null {
 
 export function estimateBytes(value: string | null | undefined): number {
   return value ? new TextEncoder().encode(value).length : 0;
-}
-
-export function estimateWrappedBase64Bytes(encodedBytes: number): number {
-  return encodedBytes + Math.ceil(encodedBytes / 76) * 2;
-}
-
-export function estimateSesPayloadBytes(rawMimeBytes: number): number {
-  return Math.ceil((rawMimeBytes * 4) / 3);
 }
 
 export function validateAttachments(value: unknown): AttachmentValidationResult {

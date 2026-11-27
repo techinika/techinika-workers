@@ -1,8 +1,8 @@
 import { Env } from "../env";
 import { verifyAuth } from "../auth";
 import { jsonResp } from "../cors";
-import { MAX_SES_MESSAGE_BYTES, validateAttachments } from "../attachment-validation";
-import { estimateSesApiBytes, sesBatch, sesErrorStatus, sesErrorMessage } from "../ses";
+import { MAX_RESEND_MESSAGE_BYTES, validateAttachments } from "../attachment-validation";
+import { estimateResendPayloadBytes, resendBatch, resendErrorStatus, resendErrorMessage } from "../resend";
 
 type SendBatchBody = {
   subject?: string;
@@ -81,15 +81,15 @@ export async function handleSendBatch(request: Request, env: Env, origin: string
   };
 
   try {
-    if (estimateSesApiBytes({ ...base, to: toList[0] }) > MAX_SES_MESSAGE_BYTES) {
+    if (estimateResendPayloadBytes({ ...base, to: toList[0] }) > MAX_RESEND_MESSAGE_BYTES) {
       return jsonResp(
-        { error: "Email exceeds the 10MB provider size limit. Reduce attachment size or send a download link." },
+        { error: "Email exceeds the 40MB provider size limit. Reduce attachment size or send a download link." },
         413,
         origin,
       );
     }
 
-    const results = await sesBatch(env, toList.map((to) => ({ ...base, to })));
+    const results = await resendBatch(env, toList.map((to) => ({ ...base, to })));
     const failed = results.find((result) => result.error);
     if (failed) {
       return jsonResp({ error: failed.error?.message || "Batch email send failed" }, 502, origin);
@@ -98,6 +98,6 @@ export async function handleSendBatch(request: Request, env: Env, origin: string
     return jsonResp({ success: true, messageId: results[0]?.id || "" }, 200, origin);
   } catch (error) {
     console.error("Batch send error:", error);
-    return jsonResp({ error: sesErrorMessage(error) }, sesErrorStatus(error), origin);
+    return jsonResp({ error: resendErrorMessage(error) }, resendErrorStatus(error), origin);
   }
 }

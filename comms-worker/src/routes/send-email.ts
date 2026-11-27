@@ -2,8 +2,8 @@ import { Env } from "../env";
 import { verifyAuth } from "../auth";
 import { jsonResp } from "../cors";
 import { buildApplicantUpdateEmail } from "../email-templates";
-import { MAX_SES_MESSAGE_BYTES, validateAttachments } from "../attachment-validation";
-import { estimateSesApiBytes, sesErrorStatus, sesErrorMessage, sesSend } from "../ses";
+import { MAX_RESEND_MESSAGE_BYTES, validateAttachments } from "../attachment-validation";
+import { estimateResendPayloadBytes, resendErrorStatus, resendErrorMessage, resendSend } from "../resend";
 
 type SendEmailBody = {
   toEmail?: string;
@@ -54,7 +54,7 @@ export async function handleSendEmail(request: Request, env: Env, origin: string
   }
 
   const from = body.from || env.EMAIL_FROM || "Techinika <no-reply@techinika.com>";
-  const sesPayload = {
+  const payload = {
     from,
     to: toEmail,
     subject: finalSubject,
@@ -65,18 +65,18 @@ export async function handleSendEmail(request: Request, env: Env, origin: string
   };
 
   try {
-    if (estimateSesApiBytes(sesPayload) > MAX_SES_MESSAGE_BYTES) {
+    if (estimateResendPayloadBytes(payload) > MAX_RESEND_MESSAGE_BYTES) {
       return jsonResp(
-        { error: "Email exceeds the 10MB provider size limit. Reduce attachment size or send a download link." },
+        { error: "Email exceeds the 40MB provider size limit. Reduce attachment size or send a download link." },
         413,
         origin,
       );
     }
 
-    const messageId = await sesSend(env, sesPayload);
+    const messageId = await resendSend(env, payload);
     return jsonResp({ success: true, messageId }, 200, origin);
   } catch (error) {
     console.error("Email send error:", error);
-    return jsonResp({ error: sesErrorMessage(error) }, sesErrorStatus(error), origin);
+    return jsonResp({ error: resendErrorMessage(error) }, resendErrorStatus(error), origin);
   }
 }

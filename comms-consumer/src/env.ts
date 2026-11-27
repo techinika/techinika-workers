@@ -28,9 +28,7 @@ export interface ProjectConfig {
 }
 
 export interface Env {
-  AWS_REGION: string;
-  AWS_ACCESS_KEY_ID: string;
-  AWS_SECRET_ACCESS_KEY: string;
+  RESEND_API_KEY: string;
   EMAIL_FROM: string;
   SUPABASE_URL: string;
   SUPABASE_ANON_KEY: string;

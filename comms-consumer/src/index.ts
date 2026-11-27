@@ -1,5 +1,5 @@
 import { Env, EmailMessage, resolveProject } from "./env";
-import { sesSend, sesBatch, SesPayload } from "./ses";
+import { resendSend, resendBatch, ResendPayload } from "./resend";
 import { wrapInEmailTemplate } from "./template";
 
 const DEFAULT_FROM = "Techinika <no-reply@techinika.com>";
@@ -13,7 +13,7 @@ import {
 
 const DEFAULT_UNSUBSCRIBE_URL = "https://techinika.com/unsubscribe";
 
-function payload(env: Env, msg: EmailMessage, to: string): SesPayload {
+function payload(env: Env, msg: EmailMessage, to: string): ResendPayload {
   const isCampaign = msg.kind === "campaign";
   const html = isCampaign ? wrapInEmailTemplate(msg.html, DEFAULT_UNSUBSCRIBE_URL) : msg.html;
 
@@ -30,7 +30,7 @@ function payload(env: Env, msg: EmailMessage, to: string): SesPayload {
 
 async function handleSingle(env: Env, msg: EmailMessage): Promise<void> {
   if (!msg.to) throw new Error("single email missing to");
-  await sesSend(env, payload(env, msg, msg.to));
+  await resendSend(env, payload(env, msg, msg.to));
 }
 
 async function handleCampaign(env: Env, msg: EmailMessage): Promise<void> {
@@ -39,7 +39,7 @@ async function handleCampaign(env: Env, msg: EmailMessage): Promise<void> {
 
   if (!msg.campaignId) {
     if (!msg.toList?.length) throw new Error("campaign email missing recipients");
-    await sesBatch(env, msg.toList.map((to) => payload(env, msg, to)));
+    await resendBatch(env, msg.toList.map((to) => payload(env, msg, to)));
     return;
   }
 
@@ -51,7 +51,7 @@ async function handleCampaign(env: Env, msg: EmailMessage): Promise<void> {
     const recipients = await getPendingRecipients(cfg, campaignId, 100);
     if (recipients.length === 0) break;
 
-    const results = await sesBatch(env, recipients.map((r) => payload(env, msg, r.email)));
+    const results = await resendBatch(env, recipients.map((r) => payload(env, msg, r.email)));
 
     const failed = new Set<number>();
     results.forEach((r, idx) => {

@@ -1,40 +1,38 @@
 {
-	"$schema": "./node_modules/wrangler/config-schema.json",
-	"name": "techinika-comms",
-	"main": "src/index.ts",
-	"compatibility_date": "2026-01-01",
-	"compatibility_flags": [
-		"nodejs_compat"
-	],
-	"routes": [
-		{
-			"pattern": "comms.api.techinika.com",
-			"zone_name": "techinika.com",
-			"custom_domain": true,
-			"enabled": true,
-			"previews_enabled": false
-		}
-	],
-	"queues": {
-		"producers": [
-			{
-				"binding": "EMAIL_QUEUE",
-				"queue": "techinika-emails"
-			}
-		]
-	},
-	"vars": {
-		"ALLOWED_ORIGINS": "https://org.techinika.com,https://techinika.com,https://admin.techinika.com,https://www.techinika.com,https://comms.api.techinika.com",
-		"EMAIL_FROM": "Techinika <no-reply@techinika.com>"
-	},
-	"observability": {
-		"logs": {
-			"enabled": true
-		},
-		"traces": {
-			"enabled": true
-		}
-	},
-	"workers_dev": true,
-	"preview_urls": true
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "techinika-comms",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-01-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "routes": [
+    {
+      "pattern": "comms.api.techinika.com",
+      "zone_name": "techinika.com",
+      "custom_domain": true,
+      "enabled": true,
+      "previews_enabled": false,
+    },
+  ],
+  "queues": {
+    "producers": [
+      {
+        "binding": "EMAIL_QUEUE",
+        "queue": "techinika-emails",
+      },
+    ],
+  },
+  "vars": {
+    "ALLOWED_ORIGINS": "https://org.techinika.com,https://techinika.com,https://admin.techinika.com,https://www.techinika.com,https://comms.api.techinika.com",
+    "EMAIL_FROM": "Techinika News <no-reply@mail.techinika.com>",
+  },
+  "observability": {
+    "logs": {
+      "enabled": true,
+    },
+    "traces": {
+      "enabled": true,
+    },
+  },
+  "workers_dev": true,
+  "preview_urls": true,
 }

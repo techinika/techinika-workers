@@ -31,9 +31,7 @@ export interface Env {
   AUTH_URL: string;
   BASE_URL: string;
   WORKER_API_KEY: string;
-  AWS_REGION: string;
-  AWS_ACCESS_KEY_ID: string;
-  AWS_SECRET_ACCESS_KEY: string;
+  RESEND_API_KEY: string;
   EMAIL_FROM?: string;
   EMAIL_QUEUE: Queue<EmailMessage>;
   ALLOWED_ORIGINS?: string;
