@@ -12,6 +12,7 @@ export interface ResendPayload {
   text?: string;
   reply_to?: string;
   attachments?: EmailAttachment[];
+  headers?: Record<string, string>;
 }
 
 export interface ResendBatchResult {
@@ -32,11 +33,12 @@ export class ResendError extends Error {
 }
 
 export function resendErrorStatus(error: unknown): number {
-  if (error instanceof Error && error.name === "TimeoutError") return 504;
+  if (error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError")) return 502;
   if (error instanceof ResendError) {
     if (error.status === 401 || error.status === 403) return 502;
-    if (error.status === 429 || error.status >= 500) return 503;
-    if (error.status >= 400) return 422;
+    if (error.status === 429) return 429;
+    if (error.status >= 500) return 502;
+    if (error.status >= 400) return 400;
   }
   return 502;
 }
@@ -74,6 +76,7 @@ function buildResendBody(payload: ResendPayload): Record<string, unknown> {
     ...(payload.text ? { text: payload.text } : {}),
     ...(payload.reply_to ? { reply_to: payload.reply_to } : {}),
     ...(attachments ? { attachments } : {}),
+    ...(payload.headers && Object.keys(payload.headers).length ? { headers: payload.headers } : {}),
   };
 }
 

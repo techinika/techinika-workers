@@ -14,7 +14,8 @@
     "deploy:comms": "npm --prefix comms-worker run deploy",
     "deploy:consumer": "npm --prefix comms-consumer run deploy",
     "deploy:uploads": "npm --prefix uploads-worker run deploy",
-    "deploy:all": "npm run deploy:api && npm run deploy:ai && npm run deploy:comms && npm run deploy:consumer && npm run deploy:uploads",
+    "deploy:cron": "npm --prefix cron-worker run deploy",
+    "deploy:all": "npm run deploy:api && npm run deploy:ai && npm run deploy:comms && npm run deploy:consumer && npm run deploy:uploads && npm run deploy:cron",
     "typecheck": "npm --prefix api-worker run typecheck && npm --prefix ai-worker run typecheck && npm --prefix comms-worker run typecheck && npm --prefix comms-consumer run typecheck && npm --prefix uploads-worker run typecheck"
   }
 }

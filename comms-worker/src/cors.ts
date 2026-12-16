@@ -18,12 +18,17 @@ export function corsHeaders(env: Env | undefined, origin: string | null): Record
   };
 }
 
-export function jsonResp(data: unknown, status = 200, origin: string | null = null): Response {
+export function jsonResp(
+  data: unknown,
+  status = 200,
+  origin: string | null = null,
+  env?: Env,
+): Response {
   return new Response(JSON.stringify(data), {
     status,
     headers: {
       "Content-Type": "application/json",
-      ...corsHeaders(undefined, origin),
+      ...corsHeaders(env, origin),
     },
   });
 }

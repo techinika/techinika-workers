@@ -90,7 +90,7 @@ function buildExpirationEmail(env: Env, companyName: string, expiresAt: string):
 export async function handleSubscriptionCheck(request: Request, env: Env, origin: string | null): Promise<Response> {
   const authHeader = request.headers.get("Authorization");
   if (authHeader !== `Bearer ${env.WORKER_API_KEY}`) {
-    return jsonResp({ error: "Unauthorized" }, 401, origin);
+    return jsonResp({ error: "Unauthorized" }, 401, origin, env);
   }
 
   try {
@@ -150,9 +150,10 @@ export async function handleSubscriptionCheck(request: Request, env: Env, origin
       },
       200,
       origin,
+      env,
     );
   } catch (error) {
     console.error("Subscription check error:", error);
-    return jsonResp({ error: "Internal server error" }, 500, origin);
+    return jsonResp({ error: "Internal server error" }, 500, origin, env);
   }
 }

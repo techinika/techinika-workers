@@ -19,6 +19,7 @@ export interface GeminiRequest {
   grounding?: boolean;
   json?: boolean;
   responseSchema?: Record<string, unknown>;
+  timeoutMs?: number;
 }
 
 interface GeminiResponse {
@@ -53,17 +54,31 @@ export async function geminiGenerate(env: Env, req: GeminiRequest): Promise<stri
     }
   }
 
-  const res = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${env.GEMINI_API_KEY}`,
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-    },
-  );
+  const controller = new AbortController();
+  const timeoutMs = Math.max(1000, Math.min(req.timeoutMs ?? 12_000, 15_000));
+  const timer = setTimeout(() => controller.abort("timeout"), timeoutMs);
+  let res: Response;
+  try {
+    res = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${env.GEMINI_API_KEY}`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+        signal: controller.signal,
+      },
+    );
+  } catch (err) {
+    if (err instanceof Error && err.name === "AbortError") {
+      throw new Error("Gemini request timed out");
+    }
+    throw err;
+  } finally {
+    clearTimeout(timer);
+  }
 
   if (!res.ok) {
-    const errText = await res.text();
+    const errText = (await res.text()).slice(0, 500);
     throw new Error(`Gemini API error: ${res.status} ${errText}`);
   }
 

@@ -1,6 +1,7 @@
 import { Env } from "./env";
 import { corsHeaders } from "./cors";
 import { jsonResp } from "./gemini";
+import { verifyApiKey } from "./auth";
 import { handleCompareApplicants } from "./routes/compare";
 import { handleGenerate } from "./routes/generate";
 import { handleSummary } from "./routes/summary";
@@ -19,6 +20,15 @@ export default {
     }
 
     try {
+      if (url.pathname.startsWith("/api/ai/")) {
+        if (!verifyApiKey(request, env)) {
+          return jsonResp({ error: "Unauthorized" }, 401, origin);
+        }
+        if (request.method !== "POST") {
+          return jsonResp({ error: "Method not allowed" }, 405, origin);
+        }
+      }
+
       if (url.pathname === "/api/ai/compare" && request.method === "POST") {
         return await handleCompareApplicants(request, env, origin);
       }
@@ -46,7 +56,7 @@ export default {
 
       return jsonResp({ error: "Not found" }, 404, origin);
     } catch (err) {
-      console.error("AI worker error:", err);
+      console.error("AI worker error:", err instanceof Error ? err.message : String(err));
       return jsonResp({ error: "Internal server error" }, 500, origin);
     }
   },

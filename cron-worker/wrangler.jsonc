@@ -1,0 +1,17 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "techinika-cron",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-01-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "triggers": {
+    "crons": ["*/15 * * * *"]
+  },
+  "vars": {
+    "COMMS_API_URL": "https://comms.api.techinika.com"
+  },
+  "observability": {
+    "logs": { "enabled": true },
+    "traces": { "enabled": true }
+  }
+}
