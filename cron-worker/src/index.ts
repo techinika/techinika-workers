@@ -225,29 +225,10 @@ async function sendReminders(env: Env, now: Date): Promise<{ candidates: number;
   return { candidates: events.length, reminded, emailsSent };
 }
 
-async function publishScheduledArticles(env: Env): Promise<void> {
-  try {
-    const res = await fetch(`${env.SUPABASE_URL}/rest/v1/rpc/publish_scheduled_articles`, {
-      method: "POST",
-      headers: sbHeaders(env),
-      body: "{}",
-      signal: AbortSignal.timeout(30_000),
-    });
-    if (!res.ok) throw new Error();
-    const { published, failed } = await res.json<{ published: number; failed: number }>();
-    if (!Number.isSafeInteger(published) || !Number.isSafeInteger(failed)) throw new Error();
-    console.log(`Scheduled articles: published=${published} failed=${failed}`);
-  } catch {
-    console.error("Scheduled articles: failedRuns=1");
-  }
-}
-
 export default {
   async scheduled(controller: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
-    if (controller.cron === "*/5 * * * *") {
-      ctx.waitUntil(publishScheduledArticles(env));
-      return;
-    }
+    // Ignore stale triggers while Cloudflare propagates schedule changes.
+    if (controller.cron !== "*/15 * * * *") return;
 
     ctx.waitUntil((async () => {
       const now = new Date();
