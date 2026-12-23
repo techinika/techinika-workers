@@ -7,6 +7,7 @@ import { asString } from "./validation";
 export type Identity = {
   authenticated: boolean;
   userId: string | null;
+  email: string | null;
   role: string | null;
   name: string | null;
   imageRef: string | null;
@@ -15,30 +16,72 @@ export type Identity = {
   viaApiKey: boolean;
 };
 
+type AuthorProfile = {
+  id?: string;
+  auth_user_id?: string | null;
+  email?: string | null;
+  role?: string | null;
+  is_admin?: boolean | null;
+  active?: boolean | null;
+};
+
+function unauthenticated(): Identity {
+  return {
+    authenticated: false,
+    userId: null,
+    email: null,
+    role: null,
+    name: null,
+    imageRef: null,
+    isAdmin: false,
+    isActive: false,
+    viaApiKey: false,
+  };
+}
+
+async function lookupAuthorProfile(env: Env, userId: string): Promise<AuthorProfile | null> {
+  if (!env.SUPABASE_URL || !env.SUPABASE_SERVICE_KEY) return null;
+  const select = "id,auth_user_id,email,role,is_admin,active";
+  const queries = [
+    `auth_user_id=eq.${encodeURIComponent(userId)}&select=${select}&limit=1`,
+    `id=eq.${encodeURIComponent(userId)}&select=${select}&limit=1`,
+  ];
+  for (const query of queries) {
+    try {
+      const res = await fetch(`${env.SUPABASE_URL}/rest/v1/authors?${query}`, {
+        headers: { apikey: env.SUPABASE_ANON_KEY, Authorization: `Bearer ${env.SUPABASE_SERVICE_KEY}` },
+        signal: AbortSignal.timeout(4_000),
+      });
+      if (!res.ok) continue;
+      const rows = await res.json() as AuthorProfile[];
+      if (rows[0]) return rows[0];
+    } catch {}
+  }
+  return null;
+}
+
 export async function resolveIdentity(request: Request, env: Env): Promise<Identity> {
   const apiKey = request.headers.get("X-API-Key");
   if (apiKey && env.WORKER_API_KEY && apiKey === env.WORKER_API_KEY) {
-    return { authenticated: true, userId: null, role: null, name: null, imageRef: null, isAdmin: true, isActive: true, viaApiKey: true };
+    return { authenticated: true, userId: null, email: null, role: null, name: null, imageRef: null, isAdmin: true, isActive: true, viaApiKey: true };
   }
 
   const cookieHeader = request.headers.get("Cookie") || "";
   const authHeader = request.headers.get("Authorization") || "";
-  if (!cookieHeader && !authHeader) {
-    return { authenticated: false, userId: null, role: null, name: null, imageRef: null, isAdmin: false, isActive: false, viaApiKey: false };
-  }
+  if (!cookieHeader && !authHeader) return unauthenticated();
 
   try {
     const res = await fetch(`${env.AUTH_URL}/api/auth/status`, {
       method: "GET",
       headers: { Cookie: cookieHeader, Authorization: authHeader },
+      signal: AbortSignal.timeout(5_000),
     });
-    if (!res.ok) {
-      return { authenticated: false, userId: null, role: null, name: null, imageRef: null, isAdmin: false, isActive: false, viaApiKey: false };
-    }
+    if (!res.ok) return unauthenticated();
     const data = (await res.json()) as {
       authenticated?: boolean;
       user?: {
         id?: string;
+        email?: string | null;
         name?: string;
         full_name?: string;
         image_ref?: string | null;
@@ -53,20 +96,23 @@ export async function resolveIdentity(request: Request, env: Env): Promise<Ident
     };
 
     if (data.authenticated === true && !!data.user?.id) {
+      const userId = data.user.id as string;
+      const profile = await lookupAuthorProfile(env, userId);
       return {
         authenticated: true,
-        userId: data.user.id as string,
-        role: data.role || null,
+        userId,
+        email: asString(profile?.email) || asString(data.user.email),
+        role: asString(profile?.role) || asString(data.role),
         name: asString(data.user.name) || asString(data.user.full_name),
         imageRef: asString(data.user.image_ref) || asString(data.user.image) || asString(data.user.avatar_url),
-        isAdmin: data.isAdmin === true || data.user.is_admin === true || data.user.isAdmin === true,
-        isActive: data.isActive !== false,
+        isAdmin: profile?.is_admin === true || data.isAdmin === true || data.user.is_admin === true || data.user.isAdmin === true,
+        isActive: profile?.active !== undefined && profile.active !== null ? profile.active === true : data.isActive !== false,
         viaApiKey: false,
       };
     }
-    return { authenticated: false, userId: null, role: null, name: null, imageRef: null, isAdmin: false, isActive: false, viaApiKey: false };
+    return unauthenticated();
   } catch {
-    return { authenticated: false, userId: null, role: null, name: null, imageRef: null, isAdmin: false, isActive: false, viaApiKey: false };
+    return unauthenticated();
   }
 }
 

@@ -1,4 +1,5 @@
 import { Env } from "./env";
+import { verifyUserSession } from "./user-session";
 
 export function verifyApiKey(request: Request, env: Env): boolean {
   const apiKey = request.headers.get("X-API-Key");
