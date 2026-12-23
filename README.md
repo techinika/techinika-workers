@@ -10,8 +10,18 @@ workers/
 ├── ai-worker/        ai.api.techinika.com       Gemini: content generation, article summaries, editorial feedback, applicant comparison, article↔company matching (single & batch)
 ├── comms-worker/     comms.api.techinika.com    Resend email (from no-reply@techinika.com): single sends, campaigns (Cloudflare Queues), subscription reminders
 ├── comms-consumer/   (no route)                 Queue consumer: sends queued emails via the Resend API
+├── cron-worker/      (scheduled)                Article publishing every 5 minutes, event jobs every 15 minutes
 └── uploads-worker/   uploads.api.techinika.com  Uploads to R2 (assets.techinika.com), lossless PNG optimization on ingest
 ```
+
+## Scheduled articles
+
+Before deploying `cron-worker`, verify that `public.article_revisions` accepts
+`article_id`, `revision_number`, `snapshot` (JSONB of the published article), and
+`change_note` with defaults or nullable values for other fields. Apply
+`cron-worker/migrations/publish_scheduled_articles.sql` in Supabase. The worker
+uses its existing `SUPABASE_URL`, `SUPABASE_ANON_KEY`, and `SUPABASE_SERVICE_KEY`
+bindings. Failed snapshots leave the draft scheduled for the next run.
 
 ## Architecture
 
